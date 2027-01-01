@@ -1,6 +1,6 @@
 # RedditNSFW
 
-Current: **1.14.0**
+Current: **1.15.0**
 
 [Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 
@@ -10,7 +10,7 @@ Current: **1.14.0**
 - `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Tries Reddit's native reveal first and recovers missing media inside the post.
 <!-- SCRIPT_SUMMARY_END -->
 
-Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.55`. **Copy log** reports the version running in the tab.
+Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.56`. **Copy log** reports the version running in the tab. Node.js and the build tools are only needed for development or local history analysis.
 
 ## Recovery behavior
 
@@ -30,11 +30,15 @@ Recovery should be seamless. The script keeps media in the original card, leaves
 
 See [reading and expanding logs](docs/DEBUGGING.md#combined-export) for the compact timeline and offline decoder. The [first debugging pass](docs/DEBUGGING.md#first-debugging-pass) explains how to compare tabs.
 
+The [private history](docs/DEBUGGING.md#private-local-history) lets you compare reports across captures and versions on this computer. The browser does not write to the archive. Reports supplied for this project are imported during analysis.
+
 ## Repo Layout
 
 | Task | Start here |
 | --- | --- |
 | Find the script, hosts and settings | [Generated inventory](docs/SCRIPTS.md) and [catalog](src/script-catalog.js) |
+| Edit the script | [Entry module](src/page.mjs), [configuration](src/config.mjs) and [module map](docs/ARCHITECTURE.md#runtime-modules) |
+| Compare reports | [Private local history](docs/DEBUGGING.md#private-local-history) |
 | Follow a post from discovery through recovery | [Architecture](docs/ARCHITECTURE.md) |
 | Adjust loading, recovery or diagnostics | [Tuning](docs/TUNING.md) |
 | Interpret reports or check a change | [Debugging](docs/DEBUGGING.md) |
@@ -43,14 +47,16 @@ See [reading and expanding logs](docs/DEBUGGING.md#combined-export) for the comp
 
 ## Workflow
 
-Run from the Git checkout with Node.js and npm. For a documentation-only change, use PowerShell as follows. For a release, choose the [release increment](AGENTS.md#releases) first.
+Use Node.js 24 and npm. Run `npm ci` on a fresh checkout or after the lockfile changes. The [bundler](build/bundle.js) uses the pinned esbuild development dependency. Edit the modules under `src/`. Run `npm run bundle` to refresh the tracked userscript. Verification also regenerates it automatically. Check freshness without writing with `npm run verify:extras`.
+
+For documentation or a no-release check, run the following in PowerShell. For a release, choose the [release increment](AGENTS.md#releases) first.
 
 ```powershell
 $env:BUMP = 'none'
 npm.cmd run agent:verify
 ```
 
-Verification regenerates the README summary and script inventory, runs [the checks](docs/DEBUGGING.md#repository-checks), synchronizes versions, checks generated output and shows Git status. `none` keeps the version and changelog unchanged. Without a valid override the verification build defaults to `patch`.
+Verification regenerates the userscript, README summary and script inventory, runs [the checks](docs/DEBUGGING.md#repository-checks), synchronizes versions, checks generated output and shows Git status. `none` keeps the version and changelog unchanged. Without a valid override the verification build defaults to `patch`.
 
 After verification succeeds, review the diff and outgoing history. The helper below stages all tracked edits and selected files and directories, **commits and pushes**. Use it only for [ordinary project changes](AGENTS.md#project-changes) ready for publication.
 

@@ -1,6 +1,6 @@
 # Tuning
 
-Change the `CONFIG` object near the top of [Image Recreation](../src/userscripts/reddit-image-recreation.user.js) in Tampermonkey. Save and reload the tab. **Copy log** includes the active settings. Keep a baseline report, change one setting and repeat the same browsing action. Compare readiness as posts enter view, card size and playback.
+For a local experiment, edit `CONFIG` near the top of [Image Recreation](../src/userscripts/reddit-image-recreation.user.js) in Tampermonkey. For a repository change, edit [config.mjs](../src/config.mjs) and rebuild with `npm run bundle`. A rebuild overwrites edits to the generated file. Save and reload the tab. **Copy log** includes the active settings. Keep a baseline report, change one setting and repeat the same browsing action. Compare readiness as posts enter view, card size and playback.
 
 ## Image Recreation script knobs
 

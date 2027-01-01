@@ -1,21 +1,5 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-// Execute the real helpers without starting page observation or adding runtime hooks.
-const source = fs.readFileSync(path.join(__dirname, '../src/userscripts/reddit-image-recreation.user.js'), 'utf8');
-const boundary = source.indexOf('    const mo = new MutationObserver');
-assert.ok(boundary > 0);
-const instrumented = source.slice(0, boundary) + `
-globalThis.subject = { fetchPostData, buildRankedVideoSources, hasNativeResolvedMedia, preloadImage, canContinueFallback,
-    scheduleFallbackBuild, clearPendingFallback, getSharedLogReporter,
-    extractImageMediaFromPost, selectDisplayImageSource, preloadFallbackImage, measureFallbackLayout, viewportFallback,
-    findPendingNativeImage, findNativeMediaOwner, collectFallbackBlockers, describeLastNativeImageResolution,
-    handleNativeImageEvent,
-    customTargets, fallbackTimers, createNativeImagePreloader, CONFIG };
-buildFallback = (...args) => globalThis.buildAttempts.push(args);
-})();`;
+const installBrowser = require('./test-browser-env');
 class Element {
     constructor(tag = 'div') {
         this.tag = tag;
@@ -65,9 +49,24 @@ const context = {
     setTimeout(fn, delay) { fn.dueAt = clockMs + delay; timers.set(++timerId, fn); return timerId; },
     clearTimeout(id) { timers.delete(id); }
 };
-vm.createContext(context);
-vm.runInContext(instrumented, context);
-const { subject } = context;
+installBrowser(context);
+const { createScheduler } = require('../src/recovery/schedule.mjs');
+const subject = {
+    ...require('../src/config.mjs'),
+    ...require('../src/media/metadata.mjs'),
+    ...require('../src/media/sources.mjs'),
+    ...require('../src/media/preload.mjs'),
+    ...require('../src/render/layout.mjs'),
+    ...require('../src/recovery/handoff.mjs'),
+    ...require('../src/recovery/layers.mjs'),
+    ...require('../src/recovery/viewport.mjs'),
+    ...require('../src/diagnostics/reporter.mjs'),
+    ...require('../src/native/owner.mjs'),
+    ...require('../src/native/preloader.mjs'),
+    ...require('../src/native/events.mjs'),
+    ...require('../src/native/visibility.mjs'),
+    ...createScheduler((...args) => context.buildAttempts.push(args))
+};
 
 function advanceTo(time) {
     clockMs = time;

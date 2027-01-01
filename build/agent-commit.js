@@ -9,6 +9,7 @@ function publish() {
     const message = process.env.COMMIT_MSG || process.env.COMMIT_MESSAGE;
     if (!message?.trim()) throw new Error('Missing COMMIT_MSG or COMMIT_MESSAGE.');
     checkPublication();
+    require('./bundle').bundle(true);
     const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
     if (!['main', 'HEAD'].includes(branch)) throw new Error('Use main or a detached release checkout.');
     const urls = git(['remote', 'get-url', '--push', '--all', 'origin']);

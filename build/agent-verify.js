@@ -23,6 +23,8 @@ const run = (command, args) => {
 
 const hasScript = (scriptName) => typeof packageScripts[scriptName] === 'string' && packageScripts[scriptName].trim().length > 0;
 
+run(npmCmd, ['run', 'bundle']);
+
 if (hasScript('sync-docs')) {
     run(npmCmd, ['run', 'sync-docs']);
 }

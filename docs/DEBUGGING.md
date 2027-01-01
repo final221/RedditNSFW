@@ -33,6 +33,25 @@ The console commands `log()`, `window.redditNSFWExportLog()` and `window.redditI
 
 **Offline expansion.** From the repository root, run `node build/expand-log.js "path/to/reddit-nsfw-log.txt"` with Node.js. The [decoder](../build/expand-log.js) reads a file or standard input, expands the dictionaries and writes the readable timeline and snapshots to standard output. It checks the event count and rejects missing event IDs. Keep this output local unless you intend to share the URLs and browsing history it contains.
 
+## Private local history
+
+The [history CLI](../build/history/cli.js) stores reports supplied for analysis in one local file. On Windows the path is `AppData/Local/RedditNSFW/RedditNSFW.history.sqlite` under the user's home directory. On other platforms it uses `~/.local/share/RedditNSFW/`. The archive contains sensitive browsing history. Compression is reversible and the file is unencrypted. Keep it and any backups private. The userscript has no access to the database. There is no folder watcher, upload or background collection.
+
+A project agent imports a complete report you provide unless you opt out. For manual use, pass explicit paths to the importer. Use `-` for standard input. Run from the repository root with Node.js 24. Node 24.13 reports an experimental warning for its built-in SQLite interface.
+
+| Command | Result |
+| --- | --- |
+| `npm run history -- import "path/to/log.txt"` | Import one or more files as a transaction. The receipt gives the capture ID and number of new events. An identical file returns its existing ID. |
+| `npm run history -- verify` | Check SQLite integrity, original checksums, compressed bodies, complete capture timelines, snapshot contents, post links and session metadata. |
+| `npm run history -- stats` | List sessions and versions, event counts, repeat posts and per-capture timing indicators. A missing measurement appears as null. |
+| `npm run history -- post abc123` | Compare captures and indexed incident observations for one post, including snapshot video errors. Use the capture summaries for other signals. |
+| `npm run history -- summary 1` | Apply the current diagnostic summary rules to capture 1, including reports predating the summary feature. |
+| `npm run history -- export 1` | Restore the exact input as `capture-1.txt` beside the archive. Existing files are protected from overwrite. |
+
+The [reader](../build/history/report.js) accepts the complete combined reports with signed millisecond offsets and an Image Recreation snapshot, including the earlier detail dictionaries and the newer numbered events. The [store](../build/history/store.js) keeps compressed originals, individual snapshots, post links and shared event bodies. Each capture records the length of its session timeline. Compare cumulative counters within a session by differences. Repeated observations, including identical timestamps, keep separate ordinals.
+
+An overlap requires matching session start, performance time origin, script version, settings and user agent plus an exact event prefix. Earlier captures can arrive late. Missing clock origins, divergent timelines or ambiguous matches stay separate. A failed batch rolls back. Preserve incomplete input separately for investigation. The tests use an in-memory database and never touch personal reports.
+
 ## First debugging pass
 
 1. Confirm the installed version and [supported host](ARCHITECTURE.md#shared-assumptions). Disable old standalone Auto Unblur copies. Check `scan-found-blurs` and `process-blurred-container` for the expected NSFW wrapper and host.
@@ -160,13 +179,16 @@ Version 1.29 weakened native priority and could cover a stream with a preview. V
 
 ## Repository checks
 
-`npm test` runs four local suites. Use the [README workflow](../README.md#workflow) for full verification, including generated documentation and version handling.
+`npm test` runs five local suites. Use the [README workflow](../README.md#workflow) for full verification, including generated documentation and version handling.
 
 | Check | Coverage |
 | --- | --- |
-| [Userscript](../build/check-userscripts.js) | Catalog name and host agreement, header boundaries, grants, launch timing, diagnostic version and JavaScript syntax |
+| [Userscript](../build/check-userscripts.js) | Generated output freshness, catalog name and host agreement, header boundaries, grants, launch timing, diagnostic version and JavaScript syntax |
+| [History](../build/check-history.js) | Current and legacy reports, overlap in both directions, conflicting histories, duplicate and failed imports, corruption and byte-exact restoration |
 | [Publication](../build/check-publication.js) | Disposable Git history with staged, unstaged, reverted and merged protected content, plus a clean detached release |
 | [Media recovery](../build/check-media-recovery.js) | Native loading hints, scheduling and deferral, stale targets, ownership, preview sizing, video URLs, preload cleanup, caching and HTTP diagnostics |
 | [Log controls](../build/check-log-controls.js) | Clipboard and downloads, redaction, full history, timing, image identity, backdrop sharing, lightboxes, embed inspection, inline recovery, silent retries and handoff |
+
+The media and log suites load source modules directly with [browser doubles](../build/test-browser-env.js). The log suite shares one [fixture](../build/tests/fixture.js) across [handoff](../build/tests/handoff.js), [playback](../build/tests/playback.js) and [observation](../build/tests/observations.js) scenarios so the final export includes the entire test session.
 
 Run `npm run test:browser` separately with Chrome installed. Set `CHROME_BIN` to the executable if needed. The [runner](../build/check-browser.js) serves a [synthetic feed](../build/fixture.html) on loopback and runs the full userscript in a temporary headless profile. It checks startup, real clipping, gallery event attribution, mutation processing, navigation, layer retirement, sizing and native handoff. Live Reddit markup, installed versions, cross-origin playback and visible results still require field evidence.

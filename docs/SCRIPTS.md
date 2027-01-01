@@ -13,7 +13,7 @@ Runtime: Tampermonkey on www.reddit.com and sh.reddit.com
 ## Reddit Image Recreation
 - Id: `imageRecreation`
 - File: `src/userscripts/reddit-image-recreation.user.js`
-- Source note: Originally imported from `image recreation.txt`. Use the [maintained userscript](../src/userscripts/reddit-image-recreation.user.js) for installation and edits.
+- Source note: Install the [generated userscript](../src/userscripts/reddit-image-recreation.user.js). Edit [source modules](../src/page.mjs) and [settings](../src/config.mjs), then run `npm run bundle`.
 - Role: Tries Reddit's native reveal first and recovers missing media inside the post.
 - Strategy: Preserve native playback, check for a usable picture and recover eligible failures silently. See [media handling](ARCHITECTURE.md#media-handling) and [settings](TUNING.md#image-recreation-script-knobs).
 - Hosts: `https://www.reddit.com/*`, `https://sh.reddit.com/*`

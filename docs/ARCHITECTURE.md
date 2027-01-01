@@ -6,6 +6,18 @@
 
 Tampermonkey runs the script at `document-idle` on `https://www.reddit.com/*` and `https://sh.reddit.com/*`. The script depends on Reddit's element names, slots and post data. A change to any of them can affect detection even when the script loads normally.
 
+## Runtime modules
+
+[page.mjs](../src/page.mjs) connects startup, navigation, mutation batches and integrity scans. Each installed tab has its own module state inside one generated script. Importing a test module does not start the page observers. The application supplies the viewport callback and the snapshot collector to avoid circular dependencies.
+
+| Responsibility | Source and ownership |
+| --- | --- |
+| Identity and configuration | [Card lookup](../src/card.mjs) and [permalink selection](../src/post.mjs) identify the target. [Config](../src/config.mjs) supplies settings and the version used by both header and logs. |
+| Native media | [Reveal](../src/native/reveal.mjs), [visibility](../src/native/visibility.mjs), [preloading](../src/native/preloader.mjs) and [ownership](../src/native/owner.mjs) govern native pictures. [Events](../src/native/events.mjs) react to loads and errors. [Playback](../src/native/playback.mjs) handles the two inline exceptions. |
+| Reconstruction | [Scheduling](../src/recovery/schedule.mjs) coordinates [viewport deadlines](../src/recovery/viewport.mjs), [handoff](../src/recovery/handoff.mjs) and [attempts](../src/recovery/attempt.mjs). [Layer state](../src/recovery/layers.mjs) tracks active targets and restores host styles. |
+| Media and layout | [Metadata](../src/media/metadata.mjs) owns shared lookups and backoff. [Source selection](../src/media/sources.mjs) ranks candidates. [Preloads](../src/media/preload.mjs) probe them. [Rendering](../src/render/layers.mjs) shares one layer constructor and [sizing rules](../src/render/layout.mjs). |
+| Diagnostics | [Reporter](../src/diagnostics/reporter.mjs) retains the trace. [Snapshot](../src/diagnostics/snapshot.mjs), [pictures](../src/diagnostics/pictures.mjs), [timing](../src/diagnostics/performance.mjs) and [resources](../src/diagnostics/resources.mjs) gather evidence. [Formatting](../src/diagnostics/format.mjs) is shared with offline analysis. [Controls](../src/diagnostics/control.mjs) handle copy and download. |
+
 ## Media handling
 
 ### Image Recreation
@@ -100,4 +112,4 @@ Export looks up owners without updating the last usable native image. After drai
 
 ## Repository support layer
 
-The [catalog](../src/script-catalog.js) supplies the file list for [header and syntax checks](../build/check-userscripts.js). [Doc sync](../build/sync-docs.js) renders the README summary and [script inventory](SCRIPTS.md). The [workflow](../README.md#workflow) verifies generated output.
+The [catalog](../src/script-catalog.js) supplies the file list for [header and syntax checks](../build/check-userscripts.js). [Doc sync](../build/sync-docs.js) renders the README summary and [script inventory](SCRIPTS.md). The [workflow](../README.md#workflow) verifies generated output. The [esbuild step](../build/bundle.js) inserts the Tampermonkey header and emits a single readable browser script from the catalog entry. The [history CLI](../build/history/cli.js) runs separately in Node.js. The browser has no SQLite code or access to the private archive.

@@ -1,4 +1,87 @@
 # Changelog
+## 1.15.0 - 2027-01-01T14:21:41.058Z
+Previous: 1.14.0
+Previous published commit: 64697b2adeae
+
+### Userscript 1.56 and private history
+
+- Keep the existing install path, supported hosts and media policies. Assemble one readable userscript with esbuild from 27 ES modules. The development workflow now uses Node.js 24 and `npm ci`.
+- Add an offline SQLite history for supplied reports, with exact original recovery, per-capture snapshots, overlap detection and post comparisons. No browser uploads or database access.
+- Replace source slicing in tests with direct module imports. Check generated output against the source before publication.
+
+<details>
+<summary>Source and test responsibilities at migration</summary>
+
+The former 3,605-line maintained userscript became generated output. Runtime modules keep separate ownership while the installed file stays self-contained. The former 1,309-line log suite now runs grouped scenarios against one shared simulated tab so full-session checks still cover their interaction. Counts below include comments and blank lines. The generated script is listed separately from authored module work.
+
+| File | Lines | Responsibility |
+| --- | ---: | --- |
+| `build/agent-commit.js` | 36 | Check and publish an ordinary change |
+| `build/agent-verify.js` | 48 | Coordinate verification |
+| `build/build.js` | 161 | Synchronize release metadata |
+| `build/bundle.js` | 42 | Generate and compare the installable script |
+| `build/check-browser.js` | 40 | Launch the Chrome fixture |
+| `build/check-history.js` | 50 | Exercise archive imports and restoration |
+| `build/check-log-controls.js` | 194 | Check clipboard behavior and full-session replay |
+| `build/check-media-recovery.js` | 620 | Test media selection, scheduling and retries |
+| `build/check-publication.js` | 71 | Test outgoing history checks |
+| `build/check-userscripts.js` | 26 | Verify header, configuration, syntax and freshness |
+| `build/expand-log.js` | 50 | Decode report formats |
+| `build/fixture.html` | 104 | Exercise the complete script in Chrome |
+| `build/history/cli.js` | 80 | Operate the private store |
+| `build/history/report.js` | 83 | Read and summarize reports |
+| `build/history/store.js` | 119 | Store and verify captures and shared timelines |
+| `build/publication.js` | 36 | Detect protected outgoing history |
+| `build/sync-docs.js` | 91 | Regenerate documentation |
+| `build/test-browser-env.js` | 11 | Install process-local browser doubles |
+| `build/tests/fixture.js` | 149 | Share a simulated tab between scenarios |
+| `build/tests/handoff.js` | 225 | Test native handoff and timing |
+| `build/tests/observations.js` | 322 | Test summary, resource and frame evidence |
+| `build/tests/playback.js` | 452 | Test silent recovery, ownership and inline playback |
+| `src/card.mjs` | 85 | Identify cards and supported wrappers |
+| `src/config.mjs` | 20 | Own version and defaults |
+| `src/diagnostics/control.mjs` | 100 | Copy and download reports |
+| `src/diagnostics/format.mjs` | 247 | Redact, compact and summarize evidence |
+| `src/diagnostics/performance.mjs` | 151 | Measure scans and foreground stalls |
+| `src/diagnostics/pictures.mjs` | 45 | Collect picture diagnostics |
+| `src/diagnostics/reporter.mjs` | 162 | Retain and export the complete trace |
+| `src/diagnostics/resources.mjs` | 147 | Track image timing and shared sources |
+| `src/diagnostics/snapshot.mjs` | 93 | Capture the current page and media state |
+| `src/media/metadata.mjs` | 107 | Share requests and enforce backoff |
+| `src/media/preload.mjs` | 114 | Probe replacement candidates |
+| `src/media/sources.mjs` | 351 | Resolve and rank media |
+| `src/native/events.mjs` | 83 | Handle native image events |
+| `src/native/owner.mjs` | 187 | Choose native ownership and track image identity |
+| `src/native/playback.mjs` | 316 | Inspect embeds and manage inline recovery |
+| `src/native/preloader.mjs` | 67 | Promote eligible pictures |
+| `src/native/reveal.mjs` | 105 | Reveal native media and hide backdrops |
+| `src/native/visibility.mjs` | 189 | Evaluate image eligibility and clipping |
+| `src/page.mjs` | 113 | Wire startup, navigation and observers |
+| `src/post.mjs` | 64 | Resolve post links |
+| `src/recovery/attempt.mjs` | 87 | Manage the reconstruction lifecycle |
+| `src/recovery/handoff.mjs` | 139 | Guard asynchronous work and native handoff |
+| `src/recovery/layers.mjs` | 69 | Track replacements and restore host styles |
+| `src/recovery/schedule.mjs` | 139 | Coordinate scans and fallback deadlines |
+| `src/recovery/viewport.mjs` | 72 | Defer distant cards |
+| `src/render/layers.mjs` | 361 | Render galleries, pictures and video |
+| `src/render/layout.mjs` | 120 | Measure and apply sizing |
+| `src/script-catalog.js` | 35 | Describe the script, its entry and output |
+| `src/userscripts/reddit-image-recreation.user.js` | 3362 | Generated Tampermonkey output |
+
+</details>
+
+Recent history before this release:
+- Summarize diagnostic reports, compress complete timelines and measure polling and backdrop use
+- Harden media recovery, measure session costs and guard public releases
+- Remove unused artifact build hook and skip message
+- Trim repeated workflow guidance and focus debugging on visible media
+- Align repository guides with recovery behavior, settings and workflow
+- Restore playback inline and replace recovery prompts with bounded silent retries
+- Offer validated playback alternatives and trace background request sharing
+- Trace hidden post startup and inspect embed shadow content
+- Trace embedded playback and fix decorative layers, lightbox ownership and stale recovery
+- Remove native image grace and trace detached image state
+
 ## 1.14.0 - 2027-01-01T13:45:51.052Z
 Previous: 1.13.0
 Previous published commit: f45911b9013e

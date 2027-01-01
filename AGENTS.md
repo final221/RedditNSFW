@@ -4,12 +4,13 @@
 
 Read and apply [context.md](context.md) at the start of every task. Preserve protected sections when maintaining preferences.
 
-Read the [README](README.md), [architecture](docs/ARCHITECTURE.md), [script inventory](docs/SCRIPTS.md), [package scripts](package.json) and build entrypoints for [verification](build/agent-verify.js), [commits](build/agent-commit.js), [versioning](build/build.js) and [documentation sync](build/sync-docs.js).
+Read the [README](README.md), [architecture](docs/ARCHITECTURE.md), [script inventory](docs/SCRIPTS.md), [package scripts](package.json) and build entrypoints for [bundling](build/bundle.js), [verification](build/agent-verify.js), [commits](build/agent-commit.js), [versioning](build/build.js) and [documentation sync](build/sync-docs.js).
 
 ## Scope and permissions
 
 - Skip builds for discussion, assessments, comparisons and proposals.
 - An authorized performance or reliability investigation includes adding low-cost diagnostics in the same change when important questions remain. Follow the [first debugging pass](docs/DEBUGGING.md#first-debugging-pass).
+- When the user supplies a complete RedditNSFW report for this project, import it into the [private local history](docs/DEBUGGING.md#private-local-history) and verify the import before analysis, unless they opt out. Use only supplied reports. Keep logs, database files and extracts outside Git. If import fails, preserve the original and report the gap.
 - The user authorizes routine maintenance of durable preferences and project knowledge. If [context.md](context.md) stays unchanged, explain why before finishing.
 - Keep repository process rules in this file.
 
@@ -29,8 +30,8 @@ Read the [README](README.md), [architecture](docs/ARCHITECTURE.md), [script inve
 
 ## Userscript safeguards
 
-- Keep [Image Recreation](src/userscripts/reddit-image-recreation.user.js) as the sole maintained entrypoint for the [supported hosts](docs/ARCHITECTURE.md#shared-assumptions). Preserve both [intake examples](docs/SCRIPTS.md#intake-references) unless the user explicitly requests edits.
-- Maintain a valid Tampermonkey header. Increment `@version` for every `.user.js` change, including under `BUMP=none`. Keep `SCRIPT_VERSION` in sync so field reports identify the installed script.
+- Keep [Image Recreation](src/userscripts/reddit-image-recreation.user.js) as the sole generated installable file for the [supported hosts](docs/ARCHITECTURE.md#shared-assumptions). Preserve both [intake examples](docs/SCRIPTS.md#intake-references) unless the user explicitly requests edits.
+- Make source changes in the [runtime modules](docs/ARCHITECTURE.md#runtime-modules). Increment `SCRIPT_VERSION` in [config](src/config.mjs) whenever the generated `.user.js` changes, including under `BUMP=none`. Commit the regenerated script alongside the sources.
 - Flag proposals that mix direct unblurring with media reconstruction or hinder live debugging. Preserve the [recovery safeguards](docs/ARCHITECTURE.md#recovery-safeguards).
 - Gate and document console output. Preserve the [full session trace](docs/DEBUGGING.md#combined-export).
 
