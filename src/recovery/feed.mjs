@@ -175,8 +175,10 @@ export function checkFeed(matches = 0, trigger = 'scan') {
         if ((current.view || current.request) && current.main && !stillEmpty(current)) retire(current, 'superseded');
         return;
     }
-    const { route, main, reason } = eligibility(matches);
+    const { route, main, reason, gate, hiddenExternalFrames } = eligibility(matches);
     lastCheck = { trigger, reason, atMs: Math.round(nowMs()) };
+    if (gate) lastCheck.gate = gate;
+    if (hiddenExternalFrames) lastCheck.hiddenExternalFrames = hiddenExternalFrames;
     if (route && !main && reason !== 'interactive-main' && reason !== 'no-main')
         recordDebug('feed-check', lastCheck);
     if (current && current.main !== main) clearTimeout(current.confirmation);

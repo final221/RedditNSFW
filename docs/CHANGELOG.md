@@ -1,4 +1,21 @@
 # Changelog
+## 1.22.0 - 2027-01-01T17:22:14.273Z
+Previous: 1.21.1
+Previous published commit: f4ebdf7faa9d
+- Keep feed recovery available when a parent hides an external verification frame
+
+Recent history before this release:
+- Correct hidden dialog control counts and improve listing denial diagnostics
+- Diagnose hidden Reddit prompts and report listing denial hints without logging response text
+- Start empty feed recovery after page load and explain blocked attempts
+- Recover empty blurred subreddit feeds in the same tab when Reddit returns a usable listing
+- Flag blurred feeds with no recognized posts and report content counts and buffered response codes
+- Add page structure and blur diagnostics to copied and downloaded reports
+- Start empty RedGIFs recovery on visibility and layout changes while preserving the native playback delay
+- Add private SQLite diagnostic history and bundle modular userscript sources with esbuild
+- Summarize diagnostic reports, compress complete timelines and measure polling and backdrop use
+- Harden media recovery, measure session costs and guard public releases
+
 ## 1.21.1 - 2027-01-01T17:00:27.614Z
 Previous: 1.21.0
 Previous published commit: 428cf963934f

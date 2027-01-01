@@ -77,6 +77,8 @@ Compare `resourceTiming.bufferedStatuses` between loads. It groups script and da
 
 From 1.61, `feedRecovery.lastCheck` gives the trigger, reason and performance clock time of the last check before a request. During `idle` or `waiting`, `atExport` reevaluates eligibility without starting recovery. A change from `loading` to `eligible` means the document became ready between observations. Check `busy-main`, `main-form`, `dialog` or `gate` before diagnosing a network problem. A null value in 1.60 gives no reason for the missing attempt.
 
+From 1.64, a `gate` decision includes `lastCheck.gate`. `content` identifies Reddit's content gate, `in-feed-frame` identifies a verification frame inside the main area and `verification-frame` identifies an external frame that may need the page. A qualifying check records `hiddenExternalFrames` when an ancestor hides a frame outside the feed. A frame's presence cannot establish why Reddit left the feed empty. Check for a separate `request` event before attributing a failure to a listing refusal.
+
 On 1.60 and later, look for `feed-recovery` in the summary and timeline. `waiting` means the main area matched once. `request` starts a listing read. `shown` counts appended pages and posts. `pageState` still describes Reddit's underlying document, so its counts may remain zero. Check `feedRecovery.mounted` and `feedRecovery.cards` for the separate feed and media states. `feed-media-failed` leaves a discussion link.
 
 An `unavailable`, `timeout`, `non-json` or `no-matching-posts` result stops the read. Check the listing status separately from the document status. `superseded` means the target no longer qualified. `dismissed` and `navigation` record other reasons for teardown. No reload is needed to copy the full trace.

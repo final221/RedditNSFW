@@ -266,6 +266,51 @@ async function checkRecovery(log) {
     check(calls.length === before && state()?.lastCheck?.reason === 'main-form', 'confirmation ignored a form');
     check(log.format().includes('check: main-form, at export: main-form'), 'missing reason in summary');
     check(log.format().includes('feed recovery shown (HTTP 200)'), 'missing recovery evidence');
+
+    // An unrelated frame in a non-rendered container must not permanently
+    // suppress a normal listing read. A frame in the main area still matters.
+    main.replaceChildren();
+    const container = document.createElement('div');
+    container.style.display = 'none';
+    const frame = document.createElement('iframe');
+    frame.setAttribute('src', 'about:blank#captcha');
+    container.append(frame);
+    document.body.append(container);
+    reply = first;
+    go('/r/demo/hot/');
+    await wait(3400);
+    check(view() && calls.length === before + 1, 'hidden external frame prevented recovery');
+    check(state().lastCheck.hiddenExternalFrames === 1 && frame.isConnected && container.style.display === 'none',
+        'frame state missing or modified');
+    container.style.display = 'block';
+    await wait(1650);
+    check(!view() && state().phase === 'superseded', 'covered a newly displayed verification frame');
+    go('/r/demo/');
+    await wait(2150);
+    check(!view() && calls.length === before + 1 && state().lastCheck.gate === 'verification-frame',
+        'verification frame failed to block listing');
+    container.style.display = 'none';
+    main.append(container);
+    await wait(1650);
+    check(state().lastCheck.gate === 'in-feed-frame' && calls.length === before + 1, 'ignored frame inside main');
+    document.body.append(container);
+    const secondFrame = document.createElement('iframe');
+    secondFrame.setAttribute('src', 'about:blank#challenge');
+    secondFrame.style.cssText = 'width:0;height:0;border:none';
+    document.body.append(secondFrame);
+    await wait(1650);
+    check(state().lastCheck.gate === 'verification-frame' && calls.length === before + 1,
+        'a hidden frame masked another frame');
+    secondFrame.remove();
+    reply = () => {
+        container.style.display = 'block';
+        return first();
+    };
+    go('/r/demo/new/');
+    await wait(3400);
+    check(!view() && state().phase === 'superseded' && calls.length === before + 2,
+        'mounted stale listing after verification appeared');
+    container.remove();
 }
 function checkPromptSlots(prompts, log) {
     const menu = document.createElement('faceplate-dropdown-menu');

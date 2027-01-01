@@ -24,7 +24,7 @@ const server = createServer((req, res) => {
 server.listen(0, '127.0.0.1', () => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'reddit-browser-test-'));
     const args = ['--headless', '--disable-background-networking', '--no-first-run', '--disable-extensions',
-        '--user-data-dir=' + profile, '--virtual-time-budget=85000', '--dump-dom',
+        '--user-data-dir=' + profile, '--virtual-time-budget=100000', '--dump-dom',
         'http://127.0.0.1:' + server.address().port + '/'];
     execFile(browser, args, { timeout: 45000, windowsHide: true }, (error, output, stderr) => {
         server.close();

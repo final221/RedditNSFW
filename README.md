@@ -1,6 +1,6 @@
 # RedditNSFW
 
-Current: **1.21.1**
+Current: **1.22.0**
 
 [Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 
@@ -10,7 +10,7 @@ Current: **1.21.1**
 - `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Tries Reddit's native reveal first and recovers missing media inside the post.
 <!-- SCRIPT_SUMMARY_END -->
 
-Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.63`. **Copy log** reports the version running in the tab. Node.js and the build tools are only needed for development or local history analysis.
+Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.64`. **Copy log** reports the version running in the tab. Node.js and the build tools are only needed for development or local history analysis.
 
 ## Recovery behavior
 
@@ -29,7 +29,7 @@ Recovery should be seamless. The script keeps media in the original card, leaves
 
 **Copy log** and **Download log** now put a diagnostic summary before the complete snapshots and event history. Share the whole report when possible. The summary points to observations worth checking, including failures, recoveries and repeated empty embeds. It cannot confirm what appeared on screen.
 
-If the whole feed stays blurred or missing, **Copy log** shows the last recovery check and the [page state at export](docs/DEBUGGING.md#recovered-feed). [Prompt checks](docs/DEBUGGING.md#missing-reddit-prompts) look inside accessible web components for controls and clues about each dialog's purpose. They leave dialogs untouched and report listing refusals separately.
+If the whole feed stays blurred or missing, **Copy log** shows [what stopped recovery](docs/DEBUGGING.md#recovered-feed), including whether a content gate or verification frame prevented the request. [Prompt checks](docs/DEBUGGING.md#missing-reddit-prompts) look inside accessible web components for controls and clues about each dialog's purpose. They leave dialogs untouched and report listing refusals separately.
 
 See [reading and expanding logs](docs/DEBUGGING.md#combined-export) for the compact timeline and offline decoder. The [first debugging pass](docs/DEBUGGING.md#first-debugging-pass) explains how to compare tabs.
 

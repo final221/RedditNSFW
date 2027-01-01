@@ -268,9 +268,13 @@ export function summarizeHistory(entries, history, start, snapshot) {
             ? main.commentLinks + ' links to comments, ' + main.loadedImages + '/' + main.images + ' images loaded'
             : 'No content counts in this capture'));
         const feed = snapshot.feedRecovery;
+        if (feed?.lastCheck?.hiddenExternalFrames) {
+            lines.push('Verification frames outside the feed hidden by a parent | ' + feed.lastCheck.hiddenExternalFrames);
+        }
         if (feed?.atExport && feed.lastCheck) {
             lines.push('Feed recovery ' + feed.phase + ' | ' + feed.lastCheck.trigger + ' check: ' +
-                feed.lastCheck.reason + ', at export: ' + feed.atExport);
+                feed.lastCheck.reason + (feed.lastCheck.gate ? ' (' + feed.lastCheck.gate + ')' : '') +
+                ', at export: ' + feed.atExport);
         }
     }
     const polls = snapshot?.integrityWork;

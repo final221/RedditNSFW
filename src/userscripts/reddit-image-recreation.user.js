@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.63
+// @version      1.64
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.63";
+  var SCRIPT_VERSION = "1.64";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -359,8 +359,11 @@
       const main = page.blurredMain;
       lines.push("Blurred main without recognized posts | " + (main ? main.commentLinks + " links to comments, " + main.loadedImages + "/" + main.images + " images loaded" : "No content counts in this capture"));
       const feed = snapshot.feedRecovery;
+      if (feed?.lastCheck?.hiddenExternalFrames) {
+        lines.push("Verification frames outside the feed hidden by a parent | " + feed.lastCheck.hiddenExternalFrames);
+      }
       if (feed?.atExport && feed.lastCheck) {
-        lines.push("Feed recovery " + feed.phase + " | " + feed.lastCheck.trigger + " check: " + feed.lastCheck.reason + ", at export: " + feed.atExport);
+        lines.push("Feed recovery " + feed.phase + " | " + feed.lastCheck.trigger + " check: " + feed.lastCheck.reason + (feed.lastCheck.gate ? " (" + feed.lastCheck.gate + ")" : "") + ", at export: " + feed.atExport);
       }
     }
     const polls = snapshot?.integrityWork;
@@ -2570,8 +2573,19 @@
 
   // src/native/page.mjs
   var DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+  var VERIFICATION_FRAME_SELECTOR = 'iframe[src*="captcha" i], iframe[src*="challenge" i]';
   function hasBlur(value) {
     return /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
+  }
+  function composedParent(node) {
+    return node.assignedSlot || node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+  }
+  function hiddenByContainer(frame) {
+    if (frame.getClientRects().length) return false;
+    for (let parent = composedParent(frame); parent; parent = composedParent(parent)) {
+      if (getComputedStyle(parent).display === "none") return true;
+    }
+    return false;
   }
   function inspectFeedMain() {
     if (document.readyState !== "complete" || !document.body) return { reason: "loading" };
@@ -2584,7 +2598,12 @@
     if (window.performance?.getEntriesByType?.("navigation")[0]?.responseStatus >= 400)
       return { reason: "document-error" };
     if (document.querySelector(DIALOG_SELECTOR)) return { reason: "dialog" };
-    if (document.querySelector('shreddit-content-gate, iframe[src*="captcha" i]')) return { reason: "gate" };
+    if (document.querySelector("shreddit-content-gate")) return { reason: "gate", gate: "content" };
+    const frames = document.querySelectorAll(VERIFICATION_FRAME_SELECTOR);
+    for (const frame of frames) {
+      if (main.contains(frame)) return { reason: "gate", gate: "in-feed-frame" };
+      if (!hiddenByContainer(frame)) return { reason: "gate", gate: "verification-frame" };
+    }
     const content = main.querySelector("a[href], img, video, iframe, canvas, object, embed, form");
     if (content) return { reason: "main-" + content.localName };
     if (document.querySelector('shreddit-post, article, [slot="post-media-container"], shreddit-blurred-container'))
@@ -2593,7 +2612,7 @@
     if (style.pointerEvents !== "none") return { reason: "pointer-enabled" };
     if (!hasBlur(style.filter)) return { reason: "no-blur" };
     if (style.visibility !== "visible" || !main.getClientRects().length) return { reason: "hidden-main" };
-    return { reason: "eligible", main };
+    return { reason: "eligible", main, hiddenExternalFrames: frames.length };
   }
 
   // src/diagnostics/prompts.mjs
@@ -2608,17 +2627,14 @@
       if (/login|log-in|sign-in|auth-modal/.test(name)) return "login-component";
       if (/dialog|modal|interstitial|content-gate|blocking-prompt/.test(name)) return "prompt-component";
     }
-    if (node.matches('iframe[src*="captcha" i], iframe[src*="challenge" i]')) return "verification-frame";
+    if (node.matches(VERIFICATION_FRAME_SELECTOR)) return "verification-frame";
     if (node.matches('[data-testid*="modal" i], [data-testid*="dialog" i], [data-testid*="content-gate" i], [id*="content-gate" i], [id*="nsfw-modal" i], [slot*="dialog" i]'))
       return "prompt-marker";
     return null;
   }
-  function parentOf(node) {
-    return node.assignedSlot || node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
-  }
   function contextOf(node) {
     const context = /* @__PURE__ */ new Set();
-    for (let part = node; part; part = parentOf(part)) {
+    for (let part = node; part; part = composedParent(part)) {
       const tag = part.localName;
       if (part.matches('header, [role="banner"]')) context.add("header");
       if (part.matches('nav, [role="navigation"]')) context.add("navigation");
@@ -2674,7 +2690,7 @@
       const root = target.getRootNode();
       if (root.elementFromPoint) {
         let hit = root.elementFromPoint(x, y);
-        while (hit && hit !== target) hit = parentOf(hit);
+        while (hit && hit !== target) hit = composedParent(hit);
         if (!hit) return false;
       } else known = false;
       target = root instanceof ShadowRoot ? root.host : null;
@@ -2702,7 +2718,7 @@
       ariaHidden: false,
       pointerEventsNone: getComputedStyle(node).pointerEvents === "none"
     };
-    for (let part = node; part; part = parentOf(part)) {
+    for (let part = node; part; part = composedParent(part)) {
       result.inert ||= part.hasAttribute("inert");
       result.ariaHidden ||= part.getAttribute("aria-hidden") === "true";
       if (result.block) continue;
@@ -4047,8 +4063,10 @@
       if ((current.view || current.request) && current.main && !stillEmpty(current)) retire(current, "superseded");
       return;
     }
-    const { route, main, reason } = eligibility(matches);
+    const { route, main, reason, gate, hiddenExternalFrames } = eligibility(matches);
     lastCheck = { trigger, reason, atMs: Math.round(nowMs()) };
+    if (gate) lastCheck.gate = gate;
+    if (hiddenExternalFrames) lastCheck.hiddenExternalFrames = hiddenExternalFrames;
     if (route && !main && reason !== "interactive-main" && reason !== "no-main")
       recordDebug("feed-check", lastCheck);
     if (current && current.main !== main) clearTimeout(current.confirmation);

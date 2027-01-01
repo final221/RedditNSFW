@@ -1,7 +1,22 @@
 export const DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+export const VERIFICATION_FRAME_SELECTOR = 'iframe[src*="captcha" i], iframe[src*="challenge" i]';
 
 export function hasBlur(value) {
     return /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
+}
+
+export function composedParent(node) {
+    return node.assignedSlot || node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+}
+
+// A site-wide widget can leave a frame inside a non-rendered container.
+// Size, opacity and viewport position alone cannot tell us it is inactive.
+function hiddenByContainer(frame) {
+    if (frame.getClientRects().length) return false;
+    for (let parent = composedParent(frame); parent; parent = composedParent(parent)) {
+        if (getComputedStyle(parent).display === 'none') return true;
+    }
+    return false;
 }
 
 // Require the entire empty, disabled shell. An ordinary slow feed or a blurred
@@ -17,7 +32,12 @@ export function inspectFeedMain() {
     if (window.performance?.getEntriesByType?.('navigation')[0]?.responseStatus >= 400)
         return { reason: 'document-error' };
     if (document.querySelector(DIALOG_SELECTOR)) return { reason: 'dialog' };
-    if (document.querySelector('shreddit-content-gate, iframe[src*="captcha" i]')) return { reason: 'gate' };
+    if (document.querySelector('shreddit-content-gate')) return { reason: 'gate', gate: 'content' };
+    const frames = document.querySelectorAll(VERIFICATION_FRAME_SELECTOR);
+    for (const frame of frames) {
+        if (main.contains(frame)) return { reason: 'gate', gate: 'in-feed-frame' };
+        if (!hiddenByContainer(frame)) return { reason: 'gate', gate: 'verification-frame' };
+    }
     // Buttons inside an inert main cannot be used. Keep forms, actual media
     // and post links as blockers even if they are temporarily inert.
     const content = main.querySelector('a[href], img, video, iframe, canvas, object, embed, form');
@@ -28,5 +48,5 @@ export function inspectFeedMain() {
     if (style.pointerEvents !== 'none') return { reason: 'pointer-enabled' };
     if (!hasBlur(style.filter)) return { reason: 'no-blur' };
     if (style.visibility !== 'visible' || !main.getClientRects().length) return { reason: 'hidden-main' };
-    return { reason: 'eligible', main };
+    return { reason: 'eligible', main, hiddenExternalFrames: frames.length };
 }

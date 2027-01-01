@@ -1,4 +1,4 @@
-import { DIALOG_SELECTOR } from '../native/page.mjs';
+import { composedParent, DIALOG_SELECTOR, VERIFICATION_FRAME_SELECTOR } from '../native/page.mjs';
 
 const promptIds = new WeakMap();
 let nextId = 1;
@@ -14,22 +14,18 @@ function promptKind(node) {
         if (/login|log-in|sign-in|auth-modal/.test(name)) return 'login-component';
         if (/dialog|modal|interstitial|content-gate|blocking-prompt/.test(name)) return 'prompt-component';
     }
-    if (node.matches('iframe[src*="captcha" i], iframe[src*="challenge" i]')) return 'verification-frame';
+    if (node.matches(VERIFICATION_FRAME_SELECTOR)) return 'verification-frame';
     if (node.matches('[data-testid*="modal" i], [data-testid*="dialog" i], [data-testid*="content-gate" i], ' +
         '[id*="content-gate" i], [id*="nsfw-modal" i], [slot*="dialog" i]'))
         return 'prompt-marker';
     return null;
 }
 
-function parentOf(node) {
-    return node.assignedSlot || node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
-}
-
 // A role="dialog" can be the shell of a menu or search box. Describe its
 // surroundings with categories, never IDs, classes or arbitrary tag names.
 function contextOf(node) {
     const context = new Set();
-    for (let part = node; part; part = parentOf(part)) {
+    for (let part = node; part; part = composedParent(part)) {
         const tag = part.localName;
         if (part.matches('header, [role="banner"]')) context.add('header');
         if (part.matches('nav, [role="navigation"]')) context.add('navigation');
@@ -89,7 +85,7 @@ function centerHit(node, x, y) {
         const root = target.getRootNode();
         if (root.elementFromPoint) {
             let hit = root.elementFromPoint(x, y);
-            while (hit && hit !== target) hit = parentOf(hit);
+            while (hit && hit !== target) hit = composedParent(hit);
             if (!hit) return false;
         } else known = false;
         target = root instanceof ShadowRoot ? root.host : null;
@@ -111,7 +107,7 @@ function describePrompt(node, kind, depth) {
         block: null, ancestor: false, inert: false, ariaHidden: false,
         pointerEventsNone: getComputedStyle(node).pointerEvents === 'none'
     };
-    for (let part = node; part; part = parentOf(part)) {
+    for (let part = node; part; part = composedParent(part)) {
         result.inert ||= part.hasAttribute('inert');
         result.ariaHidden ||= part.getAttribute('aria-hidden') === 'true';
         if (result.block) continue;

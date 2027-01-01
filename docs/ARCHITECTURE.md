@@ -26,6 +26,8 @@ On a single subreddit listing, the [page check](../src/native/page.mjs) looks fo
 
 The [feed coordinator](../src/recovery/feed.mjs) confirms the same element and URL on two visible checks. It requests the same origin's subreddit listing with the current session, selected sort and time range. It sends no page referrer or challenge parameters. It rejects redirects, failed responses and non-JSON pages. It rechecks the target before displaying matching posts. Navigation, loss of eligibility or dismissal retires the view and cancels pending listing work.
 
+The page check reserves the page for explicit Reddit content gates and for any verification frame in the main area. An external verification frame can coexist with recovery only when it has no layout boxes and an ancestor has `display: none`. The check considers every matching frame in the document. Zero size, transparency or offscreen position alone cannot qualify. If a frame becomes visible, the next check cancels pending work or removes the recovered view. The script never changes or interacts with a verification frame.
+
 The [recovered feed](../src/render/feed.mjs) has its own scroll area and shadow tree. It leaves Reddit's original markup in place. Titles and self-post bodies use plain text. Links point to Reddit discussions. The existing renderer handles nearby Reddit images, galleries and video. Spoiler bodies and media are omitted. External players and native actions such as voting are unavailable in this view. Scrolling near the end or choosing **More posts** follows a new listing cursor once. Duplicate posts are skipped.
 
 ### Image Recreation
