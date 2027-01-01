@@ -15,6 +15,22 @@ function describeResourceTiming(resource) {
     };
 }
 
+// Aggregate only entries still in the browser buffer at export. A zero status
+// can reflect limited timing access even for a successful response.
+function bufferedStatuses(entries) {
+    if (!entries) return null;
+    const counts = { script: {}, data: {} };
+    for (const { initiatorType, responseStatus } of entries) {
+        let group;
+        if (initiatorType === 'script') group = counts.script;
+        else if (initiatorType === 'fetch' || initiatorType === 'xmlhttprequest') group = counts.data;
+        else continue;
+        const status = Number.isInteger(responseStatus) && responseStatus > 0 ? responseStatus : 'unknown';
+        group[status] = (group[status] || 0) + 1;
+    }
+    return counts;
+}
+
 export function createResourceTimingDiagnostics() {
     // The browser's resource timeline can fill before a long feed reaches these
     // images. Observe completions without changing its buffer or querying DOM.
@@ -91,6 +107,7 @@ export function createResourceTimingDiagnostics() {
                 ? performance.getEntriesByType('resource') : null;
             return {
                 startedAtMs, observerSupported: observerSupported(), observing: !!observer, error,
+                bufferedStatuses: bufferedStatuses(buffered),
                 imageEntries, bufferFullEvents, bufferedResourceEntries: buffered?.length ?? null,
                 bufferedImageEntries: buffered?.filter(entry => entry.initiatorType === 'img').length ?? null
             };

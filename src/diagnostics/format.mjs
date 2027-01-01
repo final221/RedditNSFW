@@ -232,6 +232,13 @@ export function summarizeHistory(entries, history, start, snapshot) {
     if (page) lines.push('Page at export | ' + page.posts + ' posts, ' + snapshot.matchingContainers +
         ' NSFW wrappers, ' + page.dialogs + ' dialog candidates, ' + page.blur.length +
         ' sampled blur sources, challenge parameters ' + (page.challengeParams ? 'present' : 'absent'));
+    if (page?.posts === 0 && page.articles === 0 && page.mediaSlots === 0 && page.allBlurWrappers === 0 &&
+        page.blur.some(item => item.sample === 'main' && item.tag === page.main && item.filter)) {
+        const main = page.blurredMain;
+        lines.push('Blurred main without recognized posts | ' + (main
+            ? main.commentLinks + ' links to comments, ' + main.loadedImages + '/' + main.images + ' images loaded'
+            : 'No content counts in this capture'));
+    }
     const polls = snapshot?.integrityWork;
     if (polls) lines.push('Integrity passes | ' + polls.passes + ' total, ' + polls.active +
         ' with tracked actions, ' + polls.repairs + ' with repairs');

@@ -219,11 +219,23 @@ function checkResourceTiming(reporter) {
     resourceListeners.get('resourcetimingbufferfull')();
     assert.equal(diagnostics.snapshot().bufferFullEvents, 1, 'browser buffer exhaustion remains observable');
     assert.equal(diagnostics.snapshot().bufferedResourceEntries, 250);
+    context.performance.getEntriesByType = () => [
+        { initiatorType: 'script', responseStatus: 0 },
+        { initiatorType: 'script', responseStatus: 200 },
+        { initiatorType: 'fetch', name: 'https://example.org/PRIVATE_PATH', responseStatus: 403 },
+        { initiatorType: 'xmlhttprequest', responseStatus: 403 },
+        { initiatorType: 'img', responseStatus: 404 }
+    ];
+    assert.deepEqual(diagnostics.snapshot().bufferedStatuses, {
+        script: { unknown: 1, 200: 1 }, data: { 403: 2 }
+    });
+    assert.ok(!reporter.format().includes('PRIVATE_PATH'), 'status counts omit request URLs');
     delete context.PerformanceObserver;
     delete context.performance.getEntriesByName;
     delete context.performance.getEntriesByType;
     const unavailable = subject.createResourceTimingDiagnostics(); unavailable.start();
     assert.equal(unavailable.snapshot().observing, false);
+    assert.equal(unavailable.snapshot().bufferedStatuses, null);
     assert.equal(unavailable.read(src), null, 'unavailable timing is distinguished from an empty match');
     context.PerformanceObserver = class { observe() { throw new Error('blocked'); } };
     const blocked = subject.createResourceTimingDiagnostics(); blocked.start();

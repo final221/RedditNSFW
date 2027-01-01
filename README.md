@@ -1,6 +1,6 @@
 # RedditNSFW
 
-Current: **1.17.0**
+Current: **1.18.0**
 
 [Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 
@@ -10,7 +10,7 @@ Current: **1.17.0**
 - `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Tries Reddit's native reveal first and recovers missing media inside the post.
 <!-- SCRIPT_SUMMARY_END -->
 
-Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.58`. **Copy log** reports the version running in the tab. Node.js and the build tools are only needed for development or local history analysis.
+Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.59`. **Copy log** reports the version running in the tab. Node.js and the build tools are only needed for development or local history analysis.
 
 ## Recovery behavior
 
@@ -28,7 +28,7 @@ Recovery should be seamless. The script keeps media in the original card, leaves
 
 **Copy log** and **Download log** now put a diagnostic summary before the complete snapshots and event history. Share the whole report when possible. The summary points to observations worth checking, including failures, recoveries and repeated empty embeds. It cannot confirm what appeared on screen.
 
-If the whole feed stays blurred or missing, **Copy log** still works when no media cards match. Compare [page state](docs/DEBUGGING.md#page-state) with a working load of the same page.
+If the whole feed stays blurred or missing, **Copy log** can flag a blurred main area with no recognized posts. Compare the [page state and response counts](docs/DEBUGGING.md#page-state) with a working load of the same page.
 
 See [reading and expanding logs](docs/DEBUGGING.md#combined-export) for the compact timeline and offline decoder. The [first debugging pass](docs/DEBUGGING.md#first-debugging-pass) explains how to compare tabs.
 

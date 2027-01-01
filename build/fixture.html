@@ -33,7 +33,7 @@ window.fetch = async url => {
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const check = (condition, message) => { if (!condition) throw Error(message); };
 const result = document.getElementById('result');
-function checkPageState(log) {
+function checkPageState(log, loadedImage) {
     const snapshot = () => log.snapshots['image-recreation']();
     const initialSlots = snapshot().pageState.mediaSlots;
     const main = document.createElement('main');
@@ -53,11 +53,30 @@ function checkPageState(log) {
     check(page.challengeParams && !report.includes('PRIVATE_'), 'leaked page data or missed challenge flag');
     check(dialog.open && main.style.filter === 'blur(10px)', 'page probe changed the DOM');
     dialog.remove();
+    const card = document.getElementById('card');
+    card.removeAttribute('slot');
+    main.replaceChildren();
+    main.inert = true;
+    const empty = snapshot().pageState.blurredMain;
+    check(empty?.inert && !empty.commentLinks && !empty.images, 'missed inert empty main');
+    const link = document.createElement('a');
+    link.href = '/comments/PRIVATE_LINK/';
+    link.append(loadedImage);
+    main.append(link);
+    const content = snapshot().pageState.blurredMain;
+    check(content.commentLinks === 1 && content.images === 1 && content.loadedImages === 1, 'missed alternate content in main');
+    const details = log.format();
+    check(details.includes('Blurred main without recognized posts') && !details.includes('PRIVATE_LINK'),
+        'missing page diagnosis or leaked link');
+    check(main.inert && link.isConnected, 'probe changed inert content');
+    card.slot = 'post-media-container';
+    main.inert = false;
     main.style.cssText = 'position:fixed;inset:0;filter:blur(0px)';
     const cover = document.createElement('aside');
     cover.style.cssText = 'position:fixed;inset:0;backdrop-filter:blur(4px)';
     document.body.append(cover);
     const covered = snapshot().pageState;
+    check(!covered.blurredMain, 'unrelated overlay triggered a main diagnosis');
     check(covered.center === 'aside' && covered.blur.length === 1 && covered.blur[0].backdrop, 'center overlay missed');
     cover.remove();
     main.remove();
@@ -130,7 +149,7 @@ window.addEventListener('load', async () => {
         second.remove();
         await wait(100);
         check(!layer() && card.style.minHeight === '0px' && !card.style.position, 'original layout was not restored');
-        checkPageState(log);
+        checkPageState(log, native);
         // Keep the frame local while measuring the production script's actual mount time.
         const frames = [];
         const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');

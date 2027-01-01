@@ -69,6 +69,10 @@ If the header is readable but the feed or sidebar stays blurred, copy the log **
 3. Check `blur` for CSS filters and backdrop filters on the main area, first post, center of the viewport and their ancestors. Shared ancestors appear once. Open modal dialog backdrops are sampled separately. Dialog candidates can be hidden. A clean sample can miss other overlays, closed shadow trees and already blurred images.
 4. `challengeParams` records only the presence of a known challenge key on the current URL. `documentStatus` is the original navigation response status when available, even after same-document navigation. Neither establishes that a challenge is active or that subsequent feed requests succeeded. A null `pageState` means the probe failed.
 
+**Blurred main without recognized posts** means the main area has a CSS blur filter and all four feed counts are zero. From 1.59, `pageState.blurredMain` counts links, links containing `/comments/`, images, loaded images and videos under that element. Look for an explicit `inert` attribute on the main area or an ancestor, disabled pointer events and an `aria-busy` flag. These clues can distinguish an empty area from alternate markup. They cannot establish that the links work or the images contain post content.
+
+Compare `resourceTiming.bufferedStatuses` between loads. It groups script and data (fetch and XMLHttpRequest) entries by HTTP status across all origins still in the browser buffer. A zero or unavailable status appears as `unknown`. A null breakdown means the timeline was unavailable. Missing entries, unrelated requests and same-document navigation limit comparisons. A 403 alone cannot identify a failed feed request.
+
 ## Interpreting hiccups and native blockers
 
 | Signal | Interpretation |

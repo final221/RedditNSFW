@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.58
+// @version      1.59
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.58";
+  var SCRIPT_VERSION = "1.59";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -330,6 +330,10 @@
     const lines = ["Diagnostic summary", "Observed counts and first/last offsets in ms. Samples do not prove playback."];
     const page = snapshot?.pageState;
     if (page) lines.push("Page at export | " + page.posts + " posts, " + snapshot.matchingContainers + " NSFW wrappers, " + page.dialogs + " dialog candidates, " + page.blur.length + " sampled blur sources, challenge parameters " + (page.challengeParams ? "present" : "absent"));
+    if (page?.posts === 0 && page.articles === 0 && page.mediaSlots === 0 && page.allBlurWrappers === 0 && page.blur.some((item) => item.sample === "main" && item.tag === page.main && item.filter)) {
+      const main = page.blurredMain;
+      lines.push("Blurred main without recognized posts | " + (main ? main.commentLinks + " links to comments, " + main.loadedImages + "/" + main.images + " images loaded" : "No content counts in this capture"));
+    }
     const polls = snapshot?.integrityWork;
     if (polls) lines.push("Integrity passes | " + polls.passes + " total, " + polls.active + " with tracked actions, " + polls.repairs + " with repairs");
     const usage = snapshot?.backdropUsage;
@@ -1256,6 +1260,19 @@
       initiatorType: resource.initiatorType
     };
   }
+  function bufferedStatuses(entries) {
+    if (!entries) return null;
+    const counts = { script: {}, data: {} };
+    for (const { initiatorType, responseStatus } of entries) {
+      let group;
+      if (initiatorType === "script") group = counts.script;
+      else if (initiatorType === "fetch" || initiatorType === "xmlhttprequest") group = counts.data;
+      else continue;
+      const status = Number.isInteger(responseStatus) && responseStatus > 0 ? responseStatus : "unknown";
+      group[status] = (group[status] || 0) + 1;
+    }
+    return counts;
+  }
   function createResourceTimingDiagnostics() {
     const imagesBySource = /* @__PURE__ */ new Map();
     let observer = null;
@@ -1331,6 +1348,7 @@
           observerSupported: observerSupported(),
           observing: !!observer,
           error,
+          bufferedStatuses: bufferedStatuses(buffered),
           imageEntries,
           bufferFullEvents,
           bufferedResourceEntries: buffered?.length ?? null,
@@ -2562,6 +2580,19 @@
       ...resourceTimingDiagnostics.counts()
     };
   }
+  function describeBlurredMain(main, style) {
+    const images = main.querySelectorAll("img");
+    return {
+      inert: !!main.closest("[inert]"),
+      pointerEventsNone: style.pointerEvents === "none",
+      busy: main.getAttribute("aria-busy") === "true",
+      links: main.querySelectorAll("a[href]").length,
+      commentLinks: main.querySelectorAll('a[href*="/comments/"]').length,
+      images: images.length,
+      loadedImages: [...images].filter((image) => image.complete && image.naturalWidth > 0).length,
+      videos: main.querySelectorAll("video").length
+    };
+  }
   function collectPageState() {
     try {
       const posts = document.querySelectorAll("shreddit-post");
@@ -2569,6 +2600,7 @@
       const center = document.elementFromPoint?.(window.innerWidth / 2, window.innerHeight / 2);
       const dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
       const blur = [];
+      let blurredMain = null;
       const seen = /* @__PURE__ */ new Set();
       const hasBlur = (value) => /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
       const blursBackdrop = (style) => hasBlur(style.backdropFilter || style.webkitBackdropFilter);
@@ -2579,6 +2611,7 @@
           const style = getComputedStyle(node);
           const filter = hasBlur(style.filter);
           const backdrop = blursBackdrop(style);
+          if (node === main && filter) blurredMain = describeBlurredMain(main, style);
           if (filter || backdrop) blur.push({ sample, tag: node.localName, filter, backdrop });
           node = node.assignedSlot || node.parentElement || node.getRootNode()?.host;
         }
@@ -2597,6 +2630,7 @@
         allBlurWrappers: document.querySelectorAll("shreddit-blurred-container").length,
         dialogs: dialogs.length,
         main: main?.localName || null,
+        blurredMain,
         center: center?.localName || null,
         blur
       };

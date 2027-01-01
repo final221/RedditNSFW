@@ -1,4 +1,21 @@
 # Changelog
+## 1.18.0 - 2027-01-01T16:12:59.439Z
+Previous: 1.17.0
+Previous published commit: af88eb4dd147
+- Flag blurred feeds with no recognized posts and report content counts and buffered response codes
+
+Recent history before this release:
+- Add page structure and blur diagnostics to copied and downloaded reports
+- Start empty RedGIFs recovery on visibility and layout changes while preserving the native playback delay
+- Add private SQLite diagnostic history and bundle modular userscript sources with esbuild
+- Summarize diagnostic reports, compress complete timelines and measure polling and backdrop use
+- Harden media recovery, measure session costs and guard public releases
+- Remove unused artifact build hook and skip message
+- Trim repeated workflow guidance and focus debugging on visible media
+- Align repository guides with recovery behavior, settings and workflow
+- Restore playback inline and replace recovery prompts with bounded silent retries
+- Offer validated playback alternatives and trace background request sharing
+
 ## 1.17.0 - 2027-01-01T15:49:19.020Z
 Previous: 1.16.0
 Previous published commit: 8e5a5634d125

@@ -53,6 +53,20 @@ export function sessionCounts() {
     };
 }
 
+function describeBlurredMain(main, style) {
+    const images = main.querySelectorAll('img');
+    return {
+        inert: !!main.closest('[inert]'),
+        pointerEventsNone: style.pointerEvents === 'none',
+        busy: main.getAttribute('aria-busy') === 'true',
+        links: main.querySelectorAll('a[href]').length,
+        commentLinks: main.querySelectorAll('a[href*="/comments/"]').length,
+        images: images.length,
+        loadedImages: [...images].filter(image => image.complete && image.naturalWidth > 0).length,
+        videos: main.querySelectorAll('video').length
+    };
+}
+
 // A page can look blurred before Reddit supplies any individual media wrappers.
 // Sample both sides of a possible overlay without retaining text or CSS URLs.
 function collectPageState() {
@@ -62,6 +76,7 @@ function collectPageState() {
         const center = document.elementFromPoint?.(window.innerWidth / 2, window.innerHeight / 2);
         const dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
         const blur = [];
+        let blurredMain = null;
         const seen = new Set();
         const hasBlur = value => /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
         const blursBackdrop = style => hasBlur(style.backdropFilter || style.webkitBackdropFilter);
@@ -72,6 +87,7 @@ function collectPageState() {
                 const style = getComputedStyle(node);
                 const filter = hasBlur(style.filter);
                 const backdrop = blursBackdrop(style);
+                if (node === main && filter) blurredMain = describeBlurredMain(main, style);
                 if (filter || backdrop) blur.push({ sample, tag: node.localName, filter, backdrop });
                 node = node.assignedSlot || node.parentElement || node.getRootNode()?.host;
             }
@@ -90,6 +106,7 @@ function collectPageState() {
             allBlurWrappers: document.querySelectorAll('shreddit-blurred-container').length,
             dialogs: dialogs.length,
             main: main?.localName || null,
+            blurredMain,
             center: center?.localName || null,
             blur
         };
