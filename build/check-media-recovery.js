@@ -312,7 +312,38 @@ async function checkMetadataDeadlines() {
     }
 }
 
+function checkListingInputs() {
+    const { listingRoute } = require('../src/recovery/feed.mjs');
+    const { listingMedia } = require('../src/render/feed.mjs');
+    for (const host of ['www.reddit.com', 'sh.reddit.com']) {
+        const base = 'https://' + host;
+        const route = listingRoute(base + '/r/test_name/?js_challenge=PRIVATE&solution=PRIVATE');
+        assert.equal(route.listing.href, base + '/r/test_name/.json?raw_json=1');
+        for (const suffix of ['/r/all/', '/r/test_name/comments/ab/', '/r/test_name/wiki/', '/r/test_name/#lightbox',
+            '/r/test_name/?sort=invalid', '/r/test%2Fname/', '/user/x/', '/']) {
+            assert.equal(listingRoute(base + suffix), null);
+        }
+    }
+    const src = 'https://i.redd.it/example.jpg';
+    const video = 'https://v.redd.it/example/DASH_720.mp4';
+    const withUser = new URL(src);
+    withUser.username = 'fixture';
+    for (const url of ['http://i.redd.it/example.jpg', src + '?blur=5', 'https://i.redd.it.example.org/a.jpg',
+        withUser.href, 'javascript:example.jpg', 'https://127.0.0.1/a.jpg']) {
+        assert.equal(listingMedia({url}), null);
+    }
+    assert.equal(listingMedia({url:src}).src, src);
+    assert.equal(listingMedia({media:{reddit_video:{fallback_url:video}}}).type, 'video');
+    assert.equal(listingMedia({media:{reddit_video:{fallback_url:'https://example.org/a.mp4'}}}), null);
+    const gallery = {gallery_data:{items:[{media_id:'a'}, {media_id:'b'}]},
+        media_metadata:{a:{s:{u:src}}, b:{s:{u:src}}}};
+    assert.equal(listingMedia(gallery).items.length, 2);
+    gallery.media_metadata.b.s.u = 'https://example.org/a.jpg';
+    assert.equal(listingMedia(gallery), null);
+}
+
 async function run() {
+    checkListingInputs();
     await checkMetadataDeadlines();
     clockMs = 0;
     checkFallbackScheduling();

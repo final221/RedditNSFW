@@ -163,6 +163,8 @@ function diagnosticSignal(event, data, promotions) {
             if (data.lastResolvedNativeImage?.imageConnected && data.lastResolvedNativeImage.imageInHost === false)
                 return 'previous image outside card at deadline';
             break;
+        case 'feed-recovery': return 'feed recovery ' + data.phase + (data.status ? ' (HTTP ' + data.status + ')' : '');
+        case 'feed-media-failed': return 'feed media unavailable';
         case 'fallback-build-success': return 'replacement installed';
         case 'fallback-build-error': return 'reconstruction exception';
         case 'metadata-cooldown': return 'post lookup deferred by backoff';
@@ -213,7 +215,7 @@ export function summarizeHistory(entries, history, start, snapshot) {
         const { entry, count, first, last } = history.groups[history.order[i]];
         const paired = entry.event === 'native-image-preload' || entry.event === 'native-image-load';
         if (!paired && i !== first) continue;
-        if (!/^(fetch-post-data-failed|fallback-|native-|metadata-cooldown|direct-gif-state|image-preload-timeout|inline-playback|scan-slow|scroll-frame-gap|page-timer-lag)/.test(entry.event)) continue;
+        if (!/^(fetch-post-data-failed|feed-|fallback-|native-|metadata-cooldown|direct-gif-state|image-preload-timeout|inline-playback|scan-slow|scroll-frame-gap|page-timer-lag)/.test(entry.event)) continue;
         let data;
         try { data = JSON.parse(entry.details); } catch { continue; }
         if (!data || typeof data !== 'object') continue;

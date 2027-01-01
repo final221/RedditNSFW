@@ -12,9 +12,10 @@ import { handleNativeImageEvent } from './native/events.mjs';
 import { pruneInstalledLayers } from './recovery/layers.mjs';
 import { viewportFallback } from './recovery/viewport.mjs';
 import { createScheduler } from './recovery/schedule.mjs';
+import { checkFeed, feedSnapshot } from './recovery/feed.mjs';
 
 let lastUrl = location.href;
-registerSnapshots(() => lastUrl);
+registerSnapshots(() => lastUrl, feedSnapshot);
 const { processBlurredContainer } = createScheduler();
 
 function pruneReplacements() {
@@ -33,6 +34,7 @@ function scan(root = document, reason = 'scan') {
             }, root);
         }
         blurred.forEach(processBlurredContainer);
+        if (root === document) checkFeed(blurred.length);
     });
 }
 
@@ -75,6 +77,7 @@ function start() {
     scan(document, 'startup');
     performanceDiagnostics.start();
     document.addEventListener('visibilitychange', handleEmbedVisibility);
+    document.addEventListener('visibilitychange', () => checkFeed());
     document.addEventListener('load', handleNativeImageEvent, true);
     document.addEventListener('error', handleNativeImageEvent, true);
 

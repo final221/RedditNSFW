@@ -1,6 +1,6 @@
 # RedditNSFW
 
-Current: **1.18.0**
+Current: **1.19.0**
 
 [Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 
@@ -10,12 +10,13 @@ Current: **1.18.0**
 - `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Tries Reddit's native reveal first and recovers missing media inside the post.
 <!-- SCRIPT_SUMMARY_END -->
 
-Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.59`. **Copy log** reports the version running in the tab. Node.js and the build tools are only needed for development or local history analysis.
+Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.60`. **Copy log** reports the version running in the tab. Node.js and the build tools are only needed for development or local history analysis.
 
 ## Recovery behavior
 
 Recovery should be seamless. The script keeps media in the original card, leaves native controls and gallery navigation available, and requires no recovery clicks or new tabs.
 
+- **When a subreddit stays blurred, empty and unresponsive**, the script can show a [recovered feed](docs/ARCHITECTURE.md#empty-subreddit-feeds) in the same tab if Reddit returns the listing. Scroll for more posts or follow a title to the discussion. The feed closes automatically when the native page recovers. **Close** dismisses it for this visit.
 - **While scrolling**, nearby sharp pictures can start loading early. Marked decorative backdrops are hidden by default. [Tuning](docs/TUNING.md) explains how to change either behavior.
 - **When a post stays empty**, fully clipped slides and blurred copies no longer block reconstruction. Metadata requests time out after 10 seconds by default. Cards for the same post path share server backoff. Eligible transient failures get one silent retry. A denied request can still leave the card empty.
 - **When a player is present**, Reddit keeps control. Two [specific failures](docs/ARCHITECTURE.md#seamless-inline-playback) can trigger an inline substitute for an empty RedGIFs embed or a failed GIF preview. Opening a tab or scrolling an empty RedGIFs player into view can start its 1.2-second confirmation wait immediately. Provider restrictions and unavailable originals can prevent playback.

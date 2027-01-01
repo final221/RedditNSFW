@@ -13,6 +13,7 @@ import { inlinePlayback, installedHosts } from '../recovery/layers.mjs';
 import { collectFallbackBlockers } from '../recovery/handoff.mjs';
 import { viewportFallback } from '../recovery/viewport.mjs';
 import { getOverlayHost } from '../card.mjs';
+import { DIALOG_SELECTOR, hasBlur } from '../native/page.mjs';
 
 export function collectMediaDiagnostics(containers) {
     const resourceCache = new Map();
@@ -74,11 +75,10 @@ function collectPageState() {
         const posts = document.querySelectorAll('shreddit-post');
         const main = document.querySelectorAll('main, [role="main"]')[0];
         const center = document.elementFromPoint?.(window.innerWidth / 2, window.innerHeight / 2);
-        const dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+        const dialogs = document.querySelectorAll(DIALOG_SELECTOR);
         const blur = [];
         let blurredMain = null;
         const seen = new Set();
-        const hasBlur = value => /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
         const blursBackdrop = style => hasBlur(style.backdropFilter || style.webkitBackdropFilter);
         for (const [sample, start] of [['main', main], ['post', posts[0]], ['center', center]]) {
             let node = start;
@@ -116,7 +116,7 @@ function collectPageState() {
     }
 }
 
-export function collectPageSnapshot(lastUrl = location.href) {
+export function collectPageSnapshot(lastUrl = location.href, feedRecovery = null) {
     resourceTimingDiagnostics.flush();
     const containers = document.querySelectorAll('shreddit-blurred-container[reason="nsfw"]');
     return {
@@ -126,6 +126,7 @@ export function collectPageSnapshot(lastUrl = location.href) {
         lastUrl,
         readyState: document.readyState,
         pageState: collectPageState(),
+        feedRecovery,
         timingClock: { timeOriginMs: typeof performance === 'undefined' ? null : performance.timeOrigin ?? null, nowMs: Math.round(nowMs()) },
         viewport: { width: window.innerWidth, height: window.innerHeight, scrollY: window.scrollY },
         cachedPosts: mediaCache.size,
@@ -152,7 +153,7 @@ function exportCombinedLog() {
     return sharedLog.export();
 }
 
-export function registerSnapshots(readUrl) {
-    sharedLog.registerSource('image-recreation', () => collectPageSnapshot(readUrl()));
+export function registerSnapshots(readUrl, readFeed) {
+    sharedLog.registerSource('image-recreation', () => collectPageSnapshot(readUrl(), readFeed?.()));
     window.redditImageRecreationExportLog = exportCombinedLog;
 }

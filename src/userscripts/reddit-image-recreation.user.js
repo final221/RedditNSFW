@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.59
+// @version      1.60
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.59";
+  var SCRIPT_VERSION = "1.60";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -122,23 +122,23 @@
       }
     });
   }
-  function compactLogUrls(report) {
+  function compactLogUrls(report2) {
     const pattern = /https?:\/\/[^\s"'<>\\]+/gi;
     const counts = /* @__PURE__ */ new Map();
-    for (const [url] of report.matchAll(pattern)) counts.set(url, (counts.get(url) || 0) + 1);
+    for (const [url] of report2.matchAll(pattern)) counts.set(url, (counts.get(url) || 0) + 1);
     let prefix = "@url";
-    while (report.includes(prefix)) prefix += "_";
+    while (report2.includes(prefix)) prefix += "_";
     const aliases = /* @__PURE__ */ new Map();
     for (const [url, count] of counts) {
       const token = prefix + (aliases.size + 1);
       if (count > 1 && count * (url.length - token.length) > url.length + token.length + 4) aliases.set(url, token);
     }
-    if (!aliases.size) return report;
+    if (!aliases.size) return report2;
     const dictionary = "URL dictionary (substitute tokens to recover full URLs):\n" + [...aliases].map(([url, token]) => `${token} = ${url}`).join("\n");
-    const compact = report.replace(pattern, (url) => aliases.get(url) || url);
+    const compact = report2.replace(pattern, (url) => aliases.get(url) || url);
     const divider = compact.indexOf("\n\nSnapshots\n");
     const result = divider >= 0 ? compact.slice(0, divider) + "\n\n" + dictionary + compact.slice(divider) : compact + "\n\n" + dictionary;
-    return result.length < report.length ? result : report;
+    return result.length < report2.length ? result : report2;
   }
   function compactSnapshotImageRows(serialized) {
     try {
@@ -250,6 +250,10 @@
         if (data.lastResolvedNativeImage?.imageConnected && data.lastResolvedNativeImage.imageInHost === false)
           return "previous image outside card at deadline";
         break;
+      case "feed-recovery":
+        return "feed recovery " + data.phase + (data.status ? " (HTTP " + data.status + ")" : "");
+      case "feed-media-failed":
+        return "feed media unavailable";
       case "fallback-build-success":
         return "replacement installed";
       case "fallback-build-error":
@@ -309,7 +313,7 @@
       const { entry, count, first, last } = history.groups[history.order[i]];
       const paired = entry.event === "native-image-preload" || entry.event === "native-image-load";
       if (!paired && i !== first) continue;
-      if (!/^(fetch-post-data-failed|fallback-|native-|metadata-cooldown|direct-gif-state|image-preload-timeout|inline-playback|scan-slow|scroll-frame-gap|page-timer-lag)/.test(entry.event)) continue;
+      if (!/^(fetch-post-data-failed|feed-|fallback-|native-|metadata-cooldown|direct-gif-state|image-preload-timeout|inline-playback|scan-slow|scroll-frame-gap|page-timer-lag)/.test(entry.event)) continue;
       let data;
       try {
         data = JSON.parse(entry.details);
@@ -455,13 +459,13 @@
         ];
         appendTimeline(lines, this.entries, history, start2);
         const expanded = lines.join("\n");
-        const report = compactLogUrls(sanitizeLogText(expanded));
+        const report2 = compactLogUrls(sanitizeLogText(expanded));
         const metrics = {
           formatMs: Math.round((nowMs() - started) * 100) / 100,
           beforeUrlCompactionChars: expanded.length,
-          reportChars: report.length
+          reportChars: report2.length
         };
-        return report.replace("\nEvent timestamps:", "\nExport metrics: " + JSON.stringify(metrics) + "\nEvent timestamps:");
+        return report2.replace("\nEvent timestamps:", "\nExport metrics: " + JSON.stringify(metrics) + "\nEvent timestamps:");
       },
       export() {
         this.record("reporter", "export-log", {
@@ -583,20 +587,20 @@
     const sampleFrame = () => {
       framePending = false;
       if (document.visibilityState === "hidden") return;
-      const current = nowMs();
+      const current2 = nowMs();
       if (previousFrame === null) {
         if (!Number.isFinite(lastScroll)) return;
         previousFrame = lastScroll;
       }
-      const gapMs = Math.round(current - previousFrame);
+      const gapMs = Math.round(current2 - previousFrame);
       frames.samples += 1;
       frames.maxGapMs = Math.max(frames.maxGapMs, gapMs);
       if (gapMs >= CONFIG.debugFrameGapMs) {
         frames.slowSamples += 1;
         recordDebug("scroll-frame-gap", { gapMs, ...context() });
       }
-      if (current - lastScroll < 250) {
-        previousFrame = current;
+      if (current2 - lastScroll < 250) {
+        previousFrame = current2;
         framePending = true;
         requestAnimationFrame(sampleFrame);
       } else {
@@ -625,9 +629,9 @@
         });
       },
       sampleTimer() {
-        const current = nowMs();
+        const current2 = nowMs();
         if (previousTick !== null && document.visibilityState !== "hidden") {
-          const lagMs = Math.max(0, Math.round(current - previousTick - INTEGRITY_INTERVAL_MS));
+          const lagMs = Math.max(0, Math.round(current2 - previousTick - INTEGRITY_INTERVAL_MS));
           timer.samples += 1;
           timer.maxLagMs = Math.max(timer.maxLagMs, lagMs);
           if (lagMs >= CONFIG.debugTimerLagMs) {
@@ -635,7 +639,7 @@
             recordDebug("page-timer-lag", { lagMs, ...context() });
           }
         }
-        previousTick = current;
+        previousTick = current2;
       },
       snapshot() {
         return { started, frameSupported: frameSupported(), frames: { ...frames }, timer: { ...timer } };
@@ -997,7 +1001,7 @@
   function buildRankedVideoSources(...rawSources) {
     const seen = /* @__PURE__ */ new Set();
     const ranked = [];
-    const add = (value) => {
+    const add2 = (value) => {
       const decoded = decodeUrl(value);
       if (!decoded || seen.has(decoded)) return;
       seen.add(decoded);
@@ -1013,34 +1017,34 @@
         if (match) {
           const family = match[1].toUpperCase();
           const alternateFamily = family === "CMAF" ? "DASH" : "CMAF";
-          const current = Number(match[2]);
-          const highProbeHeights = [1080, 720].filter((value) => value > current);
-          const lowerHeights = [360, 240].filter((value) => value < current);
+          const current2 = Number(match[2]);
+          const highProbeHeights = [1080, 720].filter((value) => value > current2);
+          const lowerHeights = [360, 240].filter((value) => value < current2);
           const swapVariant = (nextFamily, nextHeight) => {
             const variant = new URL(url.href);
             variant.pathname = variant.pathname.replace(/\/(CMAF|DASH)_\d+\.mp4$/i, `/${nextFamily}_${nextHeight}.mp4`);
             return variant.href;
           };
           for (const height of highProbeHeights) {
-            add(swapVariant(family, height));
+            add2(swapVariant(family, height));
           }
           for (const height of highProbeHeights) {
-            add(swapVariant(alternateFamily, height));
+            add2(swapVariant(alternateFamily, height));
           }
-          add(decoded);
-          add(swapVariant(alternateFamily, current));
+          add2(decoded);
+          add2(swapVariant(alternateFamily, current2));
           for (const height of lowerHeights) {
-            add(swapVariant(family, height));
+            add2(swapVariant(family, height));
           }
           for (const height of lowerHeights) {
-            add(swapVariant(alternateFamily, height));
+            add2(swapVariant(alternateFamily, height));
           }
           addedStructuredOrder = true;
         }
       } catch {
       }
       if (!addedStructuredOrder) {
-        add(decoded);
+        add2(decoded);
       }
     }
     return ranked;
@@ -1114,10 +1118,10 @@
     if (!node.isConnected) return false;
     const rect = node.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
-    let current = node;
-    while (current instanceof Element) {
-      if (hiddenStyle(getComputedStyle(current))) return false;
-      current = current.assignedSlot || current.parentElement || current.getRootNode()?.host;
+    let current2 = node;
+    while (current2 instanceof Element) {
+      if (hiddenStyle(getComputedStyle(current2))) return false;
+      current2 = current2.assignedSlot || current2.parentElement || current2.getRootNode()?.host;
     }
     return true;
   }
@@ -1175,12 +1179,12 @@
     const blurFilters = [];
     let inCard = Boolean(host);
     let visible = node.isConnected && box.width > 0 && box.height > 0;
-    for (let current = node; current instanceof Element; current = current.assignedSlot || current.parentElement || current.getRootNode()?.host) {
-      const style = getComputedStyle(current);
+    for (let current2 = node; current2 instanceof Element; current2 = current2.assignedSlot || current2.parentElement || current2.getRootNode()?.host) {
+      const style = getComputedStyle(current2);
       if (hiddenStyle(style)) visible = false;
       if (inCard && renderPath) renderPath.push({
-        tag: String(current.tagName || current.tag || "").toLowerCase(),
-        className: typeof current.className === "string" ? current.className : "",
+        tag: String(current2.tagName || current2.tag || "").toLowerCase(),
+        className: typeof current2.className === "string" ? current2.className : "",
         display: style.display || null,
         visibility: style.visibility || null,
         opacity: style.opacity || null,
@@ -1189,16 +1193,16 @@
         clipPath: style.clipPath || null,
         overflow: style.overflow || null
       });
-      if (current === host) inCard = false;
-      if (current !== node && inCard) {
+      if (current2 === host) inCard = false;
+      if (current2 !== node && inCard) {
         const x = clips(style.overflowX || style.overflow);
         const y = clips(style.overflowY || style.overflow);
-        if (x || y) intersect(current.getBoundingClientRect(), x, y);
+        if (x || y) intersect(current2.getBoundingClientRect(), x, y);
       }
       const filter = style.filter || "none";
       const backdropFilter = style.backdropFilter || style.webkitBackdropFilter || "none";
       if (/\bblur\s*\(/i.test(filter) || /\bblur\s*\(/i.test(backdropFilter)) {
-        blurFilters.push({ tag: String(current.tagName || current.tag || "").toLowerCase(), filter, backdropFilter });
+        blurFilters.push({ tag: String(current2.tagName || current2.tag || "").toLowerCase(), filter, backdropFilter });
       }
     }
     const complete = node.complete === true && node.naturalWidth > 0 && node.naturalHeight > 0;
@@ -1646,8 +1650,8 @@
       if (!targets.has(host) && typeof IntersectionObserver === "function") {
         if (!observer) observer = new IntersectionObserver((entries) => measureScan("native-image-preload", () => {
           for (const entry of entries) {
-            const current = targets.get(entry.target);
-            if (entry.isIntersecting && CONFIG.preloadNativeImages && current?.isConnected && entry.target.isConnected && getOverlayHost(current) === entry.target) promote(current, entry.target);
+            const current2 = targets.get(entry.target);
+            if (entry.isIntersecting && CONFIG.preloadNativeImages && current2?.isConnected && entry.target.isConnected && getOverlayHost(current2) === entry.target) promote(current2, entry.target);
           }
         }), { rootMargin: `${CONFIG.nativeImagePreloadMarginPx}px 0px`, threshold: 0 });
         observer.observe(host);
@@ -1865,8 +1869,8 @@
       if (!viewport) viewport = new IntersectionObserver((entries) => measureScan("inline-playback", () => {
         const changed = new Set(entries.map(({ target }) => hosts.get(target) || target));
         for (const host2 of changed) {
-          const current = targets.get(host2);
-          if (current) recheck(current, "intersection");
+          const current2 = targets.get(host2);
+          if (current2) recheck(current2, "intersection");
         }
       }));
       hosts.set(node, host);
@@ -1933,11 +1937,11 @@
         for (const entry of [...targets.values()]) recheck(entry, "visibility");
       });
     }
-    function prune(connected, retire) {
+    function prune(connected, retire2) {
       for (const [host, entry] of targets) {
         if (connected(host, entry) && host.contains(entry.node) && host.contains(entry.owner)) continue;
         forget(host);
-        retire(host, "detached");
+        retire2(host, "detached");
       }
     }
     return { update, forget, visibility, prune };
@@ -2539,6 +2543,21 @@
     }, target);
   }
 
+  // src/native/page.mjs
+  var DIALOG_SELECTOR = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+  function hasBlur(value) {
+    return /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
+  }
+  function emptyFeedMain() {
+    if (document.readyState !== "complete" || !document.body || document.body.closest("[inert]")) return null;
+    const main = document.querySelector('main, [role="main"]');
+    if (!main?.closest("[inert]") || main.closest('[aria-busy="true"]')) return null;
+    if (window.performance?.getEntriesByType?.("navigation")[0]?.responseStatus >= 400) return null;
+    if (main.querySelector("a[href], img, video, iframe, canvas, object, embed, form, button") || document.querySelector('shreddit-post, article, [slot="post-media-container"], shreddit-blurred-container, ' + DIALOG_SELECTOR + ', shreddit-content-gate, shreddit-async-loader[aria-busy="true"], iframe[src*="captcha" i]')) return null;
+    const style = getComputedStyle(main);
+    return style.pointerEvents === "none" && hasBlur(style.filter) && style.visibility === "visible" && main.getClientRects().length ? main : null;
+  }
+
   // src/diagnostics/snapshot.mjs
   function collectMediaDiagnostics(containers) {
     const resourceCache = /* @__PURE__ */ new Map();
@@ -2598,11 +2617,10 @@
       const posts = document.querySelectorAll("shreddit-post");
       const main = document.querySelectorAll('main, [role="main"]')[0];
       const center = document.elementFromPoint?.(window.innerWidth / 2, window.innerHeight / 2);
-      const dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+      const dialogs = document.querySelectorAll(DIALOG_SELECTOR);
       const blur = [];
       let blurredMain = null;
       const seen = /* @__PURE__ */ new Set();
-      const hasBlur = (value) => /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
       const blursBackdrop = (style) => hasBlur(style.backdropFilter || style.webkitBackdropFilter);
       for (const [sample, start2] of [["main", main], ["post", posts[0]], ["center", center]]) {
         let node = start2;
@@ -2638,7 +2656,7 @@
       return null;
     }
   }
-  function collectPageSnapshot(lastUrl2 = location.href) {
+  function collectPageSnapshot(lastUrl2 = location.href, feedRecovery = null) {
     resourceTimingDiagnostics.flush();
     const containers = document.querySelectorAll('shreddit-blurred-container[reason="nsfw"]');
     return {
@@ -2648,6 +2666,7 @@
       lastUrl: lastUrl2,
       readyState: document.readyState,
       pageState: collectPageState(),
+      feedRecovery,
       timingClock: { timeOriginMs: typeof performance === "undefined" ? null : performance.timeOrigin ?? null, nowMs: Math.round(nowMs()) },
       viewport: { width: window.innerWidth, height: window.innerHeight, scrollY: window.scrollY },
       cachedPosts: mediaCache.size,
@@ -2672,8 +2691,8 @@
   function exportCombinedLog() {
     return sharedLog.export();
   }
-  function registerSnapshots(readUrl) {
-    sharedLog.registerSource("image-recreation", () => collectPageSnapshot(readUrl()));
+  function registerSnapshots(readUrl, readFeed) {
+    sharedLog.registerSource("image-recreation", () => collectPageSnapshot(readUrl(), readFeed?.()));
     window.redditImageRecreationExportLog = exportCombinedLog;
   }
 
@@ -2794,12 +2813,12 @@
         tryAdd(sourceImg.style.maxHeight);
         tryAdd(getComputedStyle(sourceImg).maxHeight);
       }
-      let current = sourceImg instanceof Element ? sourceImg.parentElement : null;
-      while (current instanceof Element) {
-        tryAdd(current.style.maxHeight);
-        tryAdd(getComputedStyle(current).maxHeight);
-        if (current === blurContainer || current === host) break;
-        current = current.parentElement;
+      let current2 = sourceImg instanceof Element ? sourceImg.parentElement : null;
+      while (current2 instanceof Element) {
+        tryAdd(current2.style.maxHeight);
+        tryAdd(getComputedStyle(current2).maxHeight);
+        if (current2 === blurContainer || current2 === host) break;
+        current2 = current2.parentElement;
       }
       if (blurContainer instanceof Element) {
         tryAdd(blurContainer.style.maxHeight);
@@ -3483,9 +3502,305 @@
     return { scheduleFallbackBuild, processBlurredContainer: processBlurredContainer2 };
   }
 
+  // src/render/feed.mjs
+  function safeAsset(raw) {
+    try {
+      const url = new URL(raw);
+      return url.protocol === "https:" && !url.username && !url.password && !url.port && /^(i|v|preview|cf\.preview|external-preview)\.redd\.it$/i.test(url.hostname) && !url.searchParams.has("blur");
+    } catch {
+      return false;
+    }
+  }
+  function listingMedia(post) {
+    let media = resolveMediaFromPost(post);
+    if (!media) return null;
+    if (media.type === "gallery") return media.items.every((item) => safeAsset(item.src)) ? media : null;
+    if (media.type === "video") {
+      media.sources = media.sources.filter(safeAsset);
+      if (!media.sources.length) return null;
+      if (!safeAsset(media.poster)) media.poster = null;
+      return media;
+    }
+    if (!safeAsset(media.src)) media = resolveMediaFromPost({ preview: post.preview });
+    if (media?.type !== "image" || !safeAsset(media.src)) return null;
+    media.resolutions = media.resolutions.filter((item) => safeAsset(item?.url || item?.u));
+    return media;
+  }
+  var styles = `
+    :host { all:initial; position:fixed; inset:64px 0 0; z-index:20; color-scheme:light dark;
+        color:light-dark(#192127,#edf0f2); background:light-dark(#f5f7f8,#101316);
+        font:15px/1.45 system-ui,sans-serif; }
+    section { overflow:auto; height:100%; overscroll-behavior:contain; }
+    header, article, footer { max-width:720px; margin:auto; padding:16px; }
+    header { display:flex; align-items:center; gap:12px; }
+    header strong { font-size:20px; overflow-wrap:anywhere; }
+    small, footer { color:light-dark(#52616c,#b3c0c9); }
+    button { font:inherit; background:light-dark(#e2e8ec,#303940); border:0; color:inherit;
+        border-radius:20px; padding:8px 14px; cursor:pointer; }
+    header button { margin-left:auto; }
+    article { border-radius:15px; background:light-dark(white,#1d2226); margin-bottom:14px; }
+    a { color:inherit; font-size:18px; font-weight:600; text-decoration:none; overflow-wrap:anywhere; }
+    a:hover { text-decoration:underline; }
+    p { white-space:pre-wrap; overflow-wrap:anywhere; }
+    .media { margin-top:12px; position:relative; border-radius:12px; overflow:hidden;
+        background:#151719; height:clamp(180px, min(75vh, 105vw), 740px); }
+    footer { padding-bottom:84px; text-align:center; }
+`;
+  function add(parent, tag, text) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  function createFeedView(name, dismiss, more) {
+    const host = document.createElement("div");
+    host.id = "tm-recovered-feed";
+    const root = host.attachShadow({ mode: "open" });
+    add(root, "style", styles);
+    const section = add(root, "section");
+    section.setAttribute("aria-label", "Recovered feed");
+    const header = add(section, "header");
+    add(header, "strong", "r/" + name);
+    add(header, "small", "Recovered feed");
+    add(header, "button", "Close").onclick = dismiss;
+    const cards = add(section, "div");
+    const footer = add(section, "footer");
+    const href = location.href;
+    const pending = /* @__PURE__ */ new WeakMap();
+    async function render(box) {
+      const { media, url, title } = pending.get(box);
+      pending.delete(box);
+      const live = () => box.isConnected && href === location.href;
+      if (!live()) return;
+      try {
+        if (await installFallbackMedia(box, null, { alt: title }, media, url, live)) return;
+      } catch {
+      }
+      if (live()) {
+        box.remove();
+        recordDebug("feed-media-failed", { normalizedPostUrl: url });
+      }
+    }
+    const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting || !pending.has(target)) continue;
+        observer.unobserve(target);
+        void render(target);
+      }
+    }, { root: section, rootMargin: CONFIG.fallbackViewportMarginPx + "px 0px" }) : null;
+    let next;
+    function advance() {
+      if (!next || document.hidden) return;
+      next = null;
+      footer.textContent = "Loading posts…";
+      more();
+    }
+    section.addEventListener("scroll", () => {
+      if (section.scrollHeight - section.scrollTop - section.clientHeight < 600) advance();
+    }, { passive: true });
+    return {
+      host,
+      append(posts, hasMore) {
+        if (!host.isConnected) document.body.append(host);
+        const boxes = [];
+        for (const post of posts) {
+          const card = add(cards, "article");
+          const url = location.origin + "/r/" + name + "/comments/" + post.id + "/";
+          add(card, "a", post.title).href = url;
+          recordDebug("feed-post", { normalizedPostUrl: url });
+          if (post.spoiler) continue;
+          if (post.is_self && typeof post.selftext === "string") add(card, "p", post.selftext);
+          let media;
+          try {
+            media = listingMedia(post);
+          } catch {
+            continue;
+          }
+          if (!media) continue;
+          const box = add(card, "div");
+          box.className = "media";
+          pending.set(box, { media, url, title: post.title });
+          boxes.push(box);
+        }
+        footer.textContent = hasMore ? "" : "End of feed";
+        if (hasMore) {
+          next = add(footer, "button", "More posts");
+          next.onclick = advance;
+        }
+        const edge = section.getBoundingClientRect().bottom + CONFIG.fallbackViewportMarginPx;
+        for (const box of boxes) {
+          if (!observer || box.getBoundingClientRect().top <= edge) void render(box);
+          else observer.observe(box);
+        }
+      },
+      snapshot() {
+        return [...cards.children].map((card) => {
+          const image = card.querySelector("img");
+          const video = card.querySelector("video");
+          return {
+            normalizedPostUrl: card.firstElementChild?.href,
+            pending: pending.has(card.querySelector(".media")),
+            image: image && describeNativeOwner({ node: image, reason: "listing-image" }, true),
+            video: video && describeNativeOwner({ node: video, reason: "listing-video" }, true)
+          };
+        });
+      },
+      end() {
+        footer.textContent = "No more posts available";
+      },
+      remove() {
+        observer?.disconnect();
+        host.remove();
+      }
+    };
+  }
+
+  // src/recovery/feed.mjs
+  var current;
+  function listingRoute(href) {
+    const url = new URL(href);
+    const match = url.pathname.match(/^\/r\/([a-z0-9_]+)(?:\/(hot|new|rising|top|controversial))?\/?$/i);
+    if (!match || /^(all|popular|friends|mod)$/i.test(match[1]) || url.hash) return null;
+    const sort = match[2] || url.searchParams.get("sort");
+    if (sort && !/^(hot|new|rising|top|controversial)$/i.test(sort)) return null;
+    const path = "/r/" + match[1] + (sort ? "/" + sort : "") + "/";
+    const listing = new URL(path + ".json", url.origin);
+    listing.searchParams.set("raw_json", "1");
+    const period = url.searchParams.get("t");
+    if (/^(hour|day|week|month|year|all)$/.test(period)) listing.searchParams.set("t", period);
+    return { name: match[1], listing };
+  }
+  function feedStatus() {
+    if (!current) return null;
+    const { phase, status, pages, ids, view } = current;
+    return { phase, status, pages, posts: ids.size, mounted: !!view?.host.isConnected };
+  }
+  function feedSnapshot() {
+    const status = feedStatus();
+    if (status?.mounted) status.cards = current.view.snapshot();
+    return status;
+  }
+  function report(state, phase) {
+    state.phase = phase;
+    recordDebug("feed-recovery", feedStatus());
+  }
+  function retire(state, reason) {
+    state.request?.abort();
+    state.view?.remove();
+    state.view = null;
+    report(state, reason);
+    state.main = null;
+  }
+  function stillEmpty(state) {
+    return current === state && location.href === state.href && state.main?.isConnected && state.main === emptyFeedMain() && (!state.view || state.view.host.isConnected);
+  }
+  function validPosts(state, json) {
+    if (json?.kind !== "Listing" || !Array.isArray(json.data?.children)) return [];
+    const posts = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const child of json.data.children) {
+      const post = child?.data;
+      if (child?.kind !== "t3" || typeof post?.id !== "string" || !/^[a-z0-9]+$/i.test(post.id) || typeof post.title !== "string" || !post.title.trim() || typeof post.subreddit !== "string" || post.subreddit.toLowerCase() !== state.name.toLowerCase() || post.promoted || state.ids.has(post.id) || seen.has(post.id)) continue;
+      seen.add(post.id);
+      posts.push(post);
+    }
+    return posts;
+  }
+  async function loadPage(state) {
+    if (state.request || !stillEmpty(state) || document.hidden) return;
+    const controller = new AbortController();
+    state.request = controller;
+    const timer = setTimeout(() => controller.abort(), CONFIG.metadataTimeoutMs);
+    const url = new URL(state.listing);
+    if (state.after) url.searchParams.set("after", state.after);
+    state.status = null;
+    report(state, "request");
+    try {
+      const response = await fetch(url.href, {
+        mode: "same-origin",
+        credentials: "same-origin",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal: controller.signal
+      });
+      if (state !== current || !state.main) return;
+      state.status = response.status;
+      if (!response.ok || response.redirected) throw Error("listing unavailable");
+      if (!/^application\/json\s*(;|$)/i.test(response.headers.get("content-type"))) {
+        report(state, "non-json");
+        state.view?.end();
+        return;
+      }
+      const json = await response.json();
+      if (controller.signal.aborted) throw Error("aborted");
+      if (!stillEmpty(state)) {
+        if (state === current && state.main) retire(state, "superseded");
+        return;
+      }
+      const posts = validPosts(state, json);
+      if (!posts.length) {
+        report(state, "no-matching-posts");
+        state.view?.end();
+        return;
+      }
+      const next = json.data.after;
+      state.after = typeof next === "string" && /^t3_[a-z0-9]+$/i.test(next) && !state.cursors.has(next) ? next : null;
+      if (state.after) state.cursors.add(state.after);
+      state.view ??= createFeedView(state.name, () => retire(state, "dismissed"), () => loadPage(state));
+      state.view.append(posts, !!state.after);
+      for (const post of posts) state.ids.add(post.id);
+      state.pages++;
+      report(state, "shown");
+    } catch {
+      if (state !== current || !state.main) return;
+      if (!state.pages && state.view) {
+        state.view.remove();
+        state.view = null;
+      }
+      state.view?.end();
+      report(state, controller.signal.aborted ? "timeout" : "unavailable");
+    } finally {
+      clearTimeout(timer);
+      state.request = null;
+    }
+  }
+  function checkFeed(matches = 0) {
+    if (window.top !== window) return;
+    if (current && current.href !== location.href) {
+      if (current.main) retire(current, "navigation");
+      current = null;
+    }
+    if (current && current.phase !== "waiting") {
+      if ((current.view || current.request) && current.main && !stillEmpty(current)) retire(current, "superseded");
+      return;
+    }
+    const route = !matches && !document.hidden && listingRoute(location.href);
+    const main = route && emptyFeedMain();
+    if (!main) {
+      current = null;
+      return;
+    }
+    if (current?.main !== main) {
+      current = {
+        ...route,
+        href: location.href,
+        main,
+        since: nowMs(),
+        pages: 0,
+        ids: /* @__PURE__ */ new Set(),
+        cursors: /* @__PURE__ */ new Set(),
+        status: null
+      };
+      report(current, "waiting");
+    } else if (nowMs() - current.since >= CONFIG.fallbackDelayMs) {
+      noteIntegrity("feedRequest");
+      void loadPage(current);
+    }
+  }
+
   // src/page.mjs
   var lastUrl = location.href;
-  registerSnapshots(() => lastUrl);
+  registerSnapshots(() => lastUrl, feedSnapshot);
   var { processBlurredContainer } = createScheduler();
   function pruneReplacements() {
     pruneInstalledLayers();
@@ -3502,6 +3817,7 @@
         }, root);
       }
       blurred.forEach(processBlurredContainer);
+      if (root === document) checkFeed(blurred.length);
     });
   }
   var mo = new MutationObserver((mutations) => measureScan("mutation", () => {
@@ -3542,6 +3858,7 @@
     scan(document, "startup");
     performanceDiagnostics.start();
     document.addEventListener("visibilitychange", handleEmbedVisibility);
+    document.addEventListener("visibilitychange", () => checkFeed());
     document.addEventListener("load", handleNativeImageEvent, true);
     document.addEventListener("error", handleNativeImageEvent, true);
     if (document.body) {

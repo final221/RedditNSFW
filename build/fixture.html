@@ -84,6 +84,113 @@ function checkPageState(log, loadedImage) {
     const cleared = snapshot().pageState;
     check(!cleared.posts && !cleared.challengeParams && !cleared.dialogs && !cleared.blur.length, 'stale page evidence');
 }
+async function checkRecovery(log) {
+    document.getElementById('card').remove();
+    const main = document.createElement('main');
+    main.inert = true;
+    main.style.cssText = 'filter:blur(8px);pointer-events:none;height:620px';
+    document.body.append(main);
+    const calls = [];
+    const go = path => history.replaceState(null, '', path);
+    const view = () => document.querySelector('#tm-recovered-feed')?.shadowRoot;
+    const state = () => log.snapshots['image-recreation']().feedRecovery;
+    const post = (id, fields) => ({ kind:'t3', data:{ subreddit:'Demo', id, title:'Example ' + id, ...fields } });
+    const listing = (children, after) => Response.json({ kind:'Listing', data:{ children, after } });
+    const first = () => listing([
+        post('one', { title:'<img onerror=bad()>', url:'https://i.redd.it/example.jpg' }),
+        post('one'), post('other', { subreddit:'Another' }), post('../invalid'),
+        post('two', { url:'https://example.org/no.jpg' })
+    ], 't3_two');
+    let reply = first;
+    window.fetch = async (url, options) => {
+        calls.push({url, options});
+        return reply(options);
+    };
+    const imageSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        ...imageSrc, set(url) {
+            imageSrc.set.call(this, url === 'https://i.redd.it/example.jpg' ? '/image-recovered.jpg' : url);
+        }
+    });
+    go('/r/demo/comments/one/');
+    await wait(3200);
+    const dialog = document.createElement('dialog');
+    document.body.append(dialog);
+    dialog.showModal();
+    go('/r/demo/');
+    await wait(3200);
+    dialog.remove();
+    main.append(document.createElement('article'));
+    await wait(3200);
+    main.replaceChildren();
+    main.inert = false;
+    await wait(3200);
+    check(!calls.length, 'recovery touched an ordinary page or prompt');
+    main.inert = true;
+    go('/r/demo/top/?t=week&jsc_token=PRIVATE_TEST');
+    await wait(1100);
+    check(!calls.length, 'no confirmation delay');
+    await wait(3400);
+    check(calls.length === 1 && calls[0].url === location.origin + '/r/demo/top/.json?raw_json=1&t=week',
+        'unexpected listing request ' + calls.length);
+    check(calls[0].options.redirect === 'error' && calls[0].options.credentials === 'same-origin', 'request scope');
+    const root = view();
+    check(root?.querySelectorAll('article').length === 2 && state().phase === 'shown', 'listing validation');
+    check(root.querySelector('a').textContent === '<img onerror=bad()>' &&
+        root.querySelector('a').pathname === '/r/demo/comments/one/' && root.querySelectorAll('.media').length === 1,
+        'unsafe title, link or asset');
+    check(root.querySelector('.media img')?.naturalWidth === 100 && state().cards[0].image.naturalWidth === 100,
+        'listing image or snapshot missing');
+    check(main.inert && main.style.filter === 'blur(8px)' && !log.format().includes('PRIVATE_TEST'), 'changed shell or leaked token');
+    reply = () => listing([post('two'), post('three')], 't3_two');
+    root.querySelector('footer button').click();
+    await wait(200);
+    check(calls[1].url.endsWith('&after=t3_two') && root.querySelectorAll('article').length === 3 &&
+        !root.querySelector('footer button'), 'paging duplicate or cursor loop');
+    main.append(document.createElement('shreddit-post'));
+    await wait(1600);
+    check(!view() && state().phase === 'superseded', 'missed native return');
+    main.replaceChildren();
+    reply = () => new Response('denied', { status:403 });
+    go('/r/demo/new/');
+    await wait(5200);
+    check(!view() && calls.length === 3 && state().status === 403 && state().phase === 'unavailable', 'denial loop');
+    let finish;
+    reply = () => new Promise(resolve => { finish = resolve; });
+    go('/r/demo/hot/');
+    await wait(3500);
+    go('/r/demo/comments/two/');
+    await wait(600);
+    finish(first());
+    await wait(100);
+    check(!view() && calls[3].options.signal.aborted, 'stale response mounted after navigation');
+    reply = ({signal}) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Error())));
+    go('/r/demo/rising/');
+    await wait(14000);
+    check(!view() && calls.length === 5 && state().phase === 'timeout', 'unbounded feed request');
+    reply = first;
+    go('/r/demo/');
+    await wait(3400);
+    view().querySelector('header button').click();
+    await wait(3100);
+    check(!view() && calls.length === 6 && state().phase === 'dismissed', 'dismissed feed reopened');
+    reply = () => new Response('<html><body>Sign in</body></html>', {headers:{'Content-Type':'text/html'}});
+    go('/r/demo/new/');
+    await wait(3400);
+    check(!view() && state().phase === 'non-json', 'accepted an HTML response');
+    reply = () => listing([post('wrong', {subreddit:'Elsewhere'})], null);
+    go('/r/demo/hot/');
+    await wait(3400);
+    check(!view() && state().phase === 'no-matching-posts', 'accepted unrelated posts');
+    reply = () => {
+        main.append(document.createElement('article'));
+        return first();
+    };
+    go('/r/demo/');
+    await wait(3400);
+    check(!view() && state().phase === 'superseded', 'covered native content during response');
+    check(log.format().includes('feed recovery shown (HTTP 200)'), 'missing recovery evidence');
+}
 window.addEventListener('load', async () => {
     try {
         const card = document.querySelector('#card');
@@ -182,6 +289,7 @@ window.addEventListener('load', async () => {
         nativeRoot.appendChild(document.createElement('iframe'));
         await wait(0);
         check(!substitute() && !card.style.position, 'native frame takeover waited for a scan');
+        await checkRecovery(log);
         result.textContent = 'PASS ' + delay;
     } catch (error) {
         result.textContent = 'FAIL ' + error.message;

@@ -65,6 +65,7 @@ These values and mechanisms are outside `CONFIG`.
 | --- | --- |
 | URL check | Compare the address every 500 ms. A change triggers a scan. |
 | Integrity scan | Every 1500 ms, revisit matching cards, prune stale targets and restore missing diagnostic controls or backdrop styling. |
+| [Empty subreddit feed](ARCHITECTURE.md#empty-subreddit-feeds) | Existing scans and visibility changes confirm the same empty main area at least `fallbackDelayMs` apart. The listing uses `metadataTimeoutMs` per page with no automatic failure retry. Media uses `fallbackViewportMarginPx`. Scrolling within 600 px of the end can load the next page. |
 | Native image follow-up | Nearby load bursts share one replaceable 250 ms check per host. |
 | Handoff checks | Sample up to two animation frames and once after 250 ms. Hidden tabs skip frame checks. |
 | Scroll probe | Stop sampling 250 ms after the last scroll event. Tab visibility changes reset the timing baselines. |

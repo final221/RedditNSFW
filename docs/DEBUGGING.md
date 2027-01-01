@@ -73,6 +73,14 @@ If the header is readable but the feed or sidebar stays blurred, copy the log **
 
 Compare `resourceTiming.bufferedStatuses` between loads. It groups script and data (fetch and XMLHttpRequest) entries by HTTP status across all origins still in the browser buffer. A zero or unavailable status appears as `unknown`. A null breakdown means the timeline was unavailable. Missing entries, unrelated requests and same-document navigation limit comparisons. A 403 alone cannot identify a failed feed request.
 
+### Recovered feed
+
+On 1.60 and later, look for `feed-recovery` in the summary and timeline. `waiting` means the main area matched once. `request` starts a listing read. `shown` counts appended pages and posts. `pageState` still describes Reddit's underlying document, so its counts may remain zero. Check `feedRecovery.mounted` and `feedRecovery.cards` for the separate feed and media states. `feed-media-failed` leaves a discussion link.
+
+An `unavailable`, `timeout`, `non-json` or `no-matching-posts` result stops the read. Check the listing status separately from the document status. `superseded` means the target no longer qualified. `dismissed` and `navigation` record other reasons for teardown. No reload is needed to copy the full trace.
+
+The browser fixture checks a synthetic empty feed with local media, paging, refusal, timeout, dismissal and native return. Only a live report can establish whether Reddit returned a usable listing in the affected session.
+
 ## Interpreting hiccups and native blockers
 
 | Signal | Interpretation |
