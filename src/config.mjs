@@ -1,4 +1,4 @@
-export const SCRIPT_VERSION = '1.56';
+export const SCRIPT_VERSION = '1.57';
 export const CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,

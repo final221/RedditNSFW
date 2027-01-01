@@ -16,6 +16,10 @@ function checkIncidentSummary(reporter) {
     emit('native-image-load', { src:image.src, imageState:{imageId:46,usable:true},
         imageViewport:{visibility:'visible',intersectsViewport:true} });
     emit('native-embed-state', { ...embed, visibility:'hidden' });
+    for (const extra of [{viewport:{intersectsViewport:false}}, {hasText:true},
+        {shadowContent:{directChildren:0,hasText:true}}]) {
+        emit('native-embed-state', { ...embed, surfaces:[{...embed.surfaces[0], ...extra}] });
+    }
     const original = reporter.snapshots['image-recreation'];
     reporter.snapshots['image-recreation'] = () => ({mediaDiagnostics:{posts:[
         {normalizedPostUrl:url, inViewport:false, embed:{surfaces:[{tag:'video',error:{code:4}}]}}

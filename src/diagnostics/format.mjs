@@ -173,7 +173,8 @@ function diagnosticSignal(event, data, promotions) {
             if (data.visibility !== 'visible' || !data.viewport?.intersectsViewport) break;
             if (!Array.isArray(data.surfaces)) break;
             const embed = data.surfaces.find(s => s?.tag === 'shreddit-embed' && s.visible &&
-                s.configuredFrame && !s.children && s.shadowContent?.directChildren === 0);
+                s.viewport?.intersectsViewport !== false && s.configuredFrame && !s.children && !s.hasText &&
+                s.shadowContent?.directChildren === 0 && !s.shadowContent.hasText);
             if (embed) return 'configured embed with no child elements (node ' + embed.nodeId + ')';
             break;
         }

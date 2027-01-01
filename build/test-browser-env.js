@@ -3,7 +3,7 @@
 module.exports = function installBrowser(context) {
     context.window.console = context.console;
     const keys = new Set([...Object.keys(context), 'fetch', 'IntersectionObserver',
-        'PerformanceObserver', 'requestAnimationFrame', 'MutationObserver']);
+        'PerformanceObserver', 'requestAnimationFrame', 'MutationObserver', 'ResizeObserver']);
     for (const key of keys) {
         if (key === 'console' || key === 'buildAttempts') continue;
         Object.defineProperty(globalThis, key, { configurable: true, get: () => context[key] });

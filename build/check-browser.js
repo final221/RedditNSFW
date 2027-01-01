@@ -30,11 +30,13 @@ server.listen(0, '127.0.0.1', () => {
         server.close();
         fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
         const result = output.match(/<output id="result">([^<]+)<\/output>/)?.[1];
-        if (error || result !== 'PASS') {
+        const delay = result?.match(/^PASS (\d+)$/)?.[1];
+        if (error || !delay) {
             console.error('[check-browser]', error?.message || result || 'Fixture did not finish', stderr.slice(-600));
             process.exitCode = 1;
         } else {
             console.log('[check-browser] Passed startup, clipping, gallery events, card retirement, navigation and native handoff.');
+            console.log('[check-browser] Empty RedGIFs embed visible to local frame request in ' + delay + ' ms of virtual time.');
         }
     });
 });

@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="frame-src 'self'">
 <title>RedditNSFW integration fixture</title>
 <style>
   [slot=post-media-container] { width:300px; height:180px; overflow:hidden; }
@@ -96,7 +97,39 @@ window.addEventListener('load', async () => {
         second.remove();
         await wait(100);
         check(!layer() && card.style.minHeight === '0px' && !card.style.position, 'original layout was not restored');
-        result.textContent = 'PASS';
+        // Keep the frame local while measuring the production script's actual mount time.
+        const frames = [];
+        const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+        Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
+            ...src, set(url) {
+                frames.push({ url, at: performance.now() });
+                src.set.call(this, 'about:blank');
+            }
+        });
+        card.style.height = '180px';
+        const player = document.createElement('shreddit-blurred-container');
+        player.setAttribute('reason', 'nsfw');
+        player.innerHTML = '<a href="/comments/three/">three</a>' +
+            '<shreddit-async-loader slot="revealed"><shreddit-embed style="display:none"></shreddit-embed></shreddit-async-loader>';
+        const embed = player.querySelector('shreddit-embed');
+        const url = 'https://www.redgifs.com/ifr/example';
+        embed.setAttribute('embed-html', '<iframe src="' + url + '"></iframe>');
+        const nativeRoot = embed.attachShadow({ mode: 'open' });
+        const substitute = () => card.querySelector('.tm-inline-playback');
+        card.replaceChildren(player);
+        await wait(50);
+        check(!substitute(), 'zero-size embed recovered');
+        const visibleAt = performance.now();
+        embed.style.cssText = 'display:block;width:300px;height:150px';
+        await wait(3100);
+        check(frames.length === 1 && frames[0].url === url, 'expected one local substitute');
+        const delay = Math.round(frames[0].at - visibleAt);
+        check(delay >= 1200 && delay < 1500, 'visible to frame request took ' + delay + ' ms');
+        check(substitute()?.style.visibility === 'visible', 'local frame did not load');
+        nativeRoot.appendChild(document.createElement('iframe'));
+        await wait(0);
+        check(!substitute() && !card.style.position, 'native frame takeover waited for a scan');
+        result.textContent = 'PASS ' + delay;
     } catch (error) {
         result.textContent = 'FAIL ' + error.message;
     }

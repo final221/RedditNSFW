@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { expandLog: restoreReferences } = require('./expand-log');
 const { subject, context, document, timers, downloads, revoked, focused } = require('./tests/fixture');
 const { checkDiagnostics } = require('./tests/handoff');
+const { checkEmbedEvents } = require('./tests/embed-watch');
 const {
     checkSilentRecovery, checkRecoveryTargets, checkExternalOwnership, checkEmbedDiagnostics,
     checkInlinePlayback, checkDirectGif
@@ -157,6 +158,7 @@ async function run() {
     checkBackdropSharing();
     checkPerformanceDiagnostics(reporter);
     checkResourceTiming(reporter);
+    await checkEmbedEvents(reporter);
     await button.emit('click');
     assert.ok(!copied.includes('PRIVATE_'), 'clipboard writes use the sanitized report');
     context.navigator.clipboard.writeText = async () => { throw new Error('Clipboard permission denied'); };

@@ -129,6 +129,10 @@ A January 1 capture showed two loaded, blurred previews shrinking to zero inside
 
 **Inline recovery.** Compare `native-embed-state.recovery`, the exported post's `inlinePlayback` and `inline-playback` events. The substitute stays separate from the native surfaces. See [qualifying failures](ARCHITECTURE.md#seamless-inline-playback).
 
+**RedGIFs startup in 1.57 and later.** Compare `page-visibility` with the first `inline-playback` event in phase `waiting`. A sized card can still contain a zero-size player. Check the embed's `renderedBox`, `visible` and `viewport` in `native-embed-state`. The `trigger` identifies a scan, integrity pass, tab visibility change, intersection, resize or mutation.
+
+Compare `intendedWaitMs` on `waiting` with `elapsedMs` on the matching `loading` event. A `confirmation` trigger means the dedicated timer ran the final check. Follow the same post and node ID, starting over after `retired`. Subtract `elapsedMs` at `loading` from its value at `frame-load` to isolate the iframe load interval. Cross-origin player startup and the first visible frame remain unknown.
+
 | Signal | Meaning |
 | --- | --- |
 | `empty-redgifs-frame` | An empty configured wrapper had a recognized provider address. Check `recognizedRedgifsFrame` when present. |
@@ -189,6 +193,6 @@ Version 1.29 weakened native priority and could cover a stream with a preview. V
 | [Media recovery](../build/check-media-recovery.js) | Native loading hints, scheduling and deferral, stale targets, ownership, preview sizing, video URLs, preload cleanup, caching and HTTP diagnostics |
 | [Log controls](../build/check-log-controls.js) | Clipboard and downloads, redaction, full history, timing, image identity, backdrop sharing, lightboxes, embed inspection, inline recovery, silent retries and handoff |
 
-The media and log suites load source modules directly with [browser doubles](../build/test-browser-env.js). The log suite shares one [fixture](../build/tests/fixture.js) across [handoff](../build/tests/handoff.js), [playback](../build/tests/playback.js) and [observation](../build/tests/observations.js) scenarios so the final export includes the entire test session.
+The media and log suites load source modules directly with [browser doubles](../build/test-browser-env.js). The log suite shares one [fixture](../build/tests/fixture.js) across [handoff](../build/tests/handoff.js), [playback](../build/tests/playback.js), [embed timing](../build/tests/embed-watch.js) and [observation](../build/tests/observations.js) scenarios so the final export includes the entire test session.
 
-Run `npm run test:browser` separately with Chrome installed. Set `CHROME_BIN` to the executable if needed. The [runner](../build/check-browser.js) serves a [synthetic feed](../build/fixture.html) on loopback and runs the full userscript in a temporary headless profile. It checks startup, real clipping, gallery event attribution, mutation processing, navigation, layer retirement, sizing and native handoff. Live Reddit markup, installed versions, cross-origin playback and visible results still require field evidence.
+Run `npm run test:browser` separately with Chrome installed. Set `CHROME_BIN` to the executable if needed. The [runner](../build/check-browser.js) serves a [synthetic feed](../build/fixture.html) on loopback and runs the full userscript in a temporary headless profile. It checks startup, real clipping, gallery event attribution, mutation processing, navigation, layer retirement, sizing and native handoff. It also times an initially hidden RedGIFs embed through the frame request in virtual time, substitutes a local blank frame and checks immediate native takeover. Live Reddit markup, installed versions, cross-origin playback and visible results still require field evidence.

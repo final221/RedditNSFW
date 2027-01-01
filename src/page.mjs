@@ -7,7 +7,7 @@ import { resourceTimingDiagnostics } from './diagnostics/resources.mjs';
 import { ensureBackdropStyle } from './native/reveal.mjs';
 import { pruneCooldowns } from './media/metadata.mjs';
 import { nativeImagePreloader } from './native/preloader.mjs';
-import { pruneInlinePlayback } from './native/playback.mjs';
+import { handleEmbedVisibility, pruneInlinePlayback } from './native/playback.mjs';
 import { handleNativeImageEvent } from './native/events.mjs';
 import { pruneInstalledLayers } from './recovery/layers.mjs';
 import { viewportFallback } from './recovery/viewport.mjs';
@@ -74,6 +74,7 @@ function start() {
     resourceTimingDiagnostics.start();
     scan(document, 'startup');
     performanceDiagnostics.start();
+    document.addEventListener('visibilitychange', handleEmbedVisibility);
     document.addEventListener('load', handleNativeImageEvent, true);
     document.addEventListener('error', handleNativeImageEvent, true);
 

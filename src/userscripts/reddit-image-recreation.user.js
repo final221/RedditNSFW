@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.56
+// @version      1.57
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.56";
+  var SCRIPT_VERSION = "1.57";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -272,7 +272,7 @@
       case "native-embed-state": {
         if (data.visibility !== "visible" || !data.viewport?.intersectsViewport) break;
         if (!Array.isArray(data.surfaces)) break;
-        const embed = data.surfaces.find((s) => s?.tag === "shreddit-embed" && s.visible && s.configuredFrame && !s.children && s.shadowContent?.directChildren === 0);
+        const embed = data.surfaces.find((s) => s?.tag === "shreddit-embed" && s.visible && s.viewport?.intersectsViewport !== false && s.configuredFrame && !s.children && !s.hasText && s.shadowContent?.directChildren === 0 && !s.shadowContent.hasText);
         if (embed) return "configured embed with no child elements (node " + embed.nodeId + ")";
         break;
       }
@@ -1823,6 +1823,103 @@
     }
   }
 
+  // src/native/embed-watch.mjs
+  function redgifsFrameUrl(node) {
+    for (const name of node.getAttributeNames?.() || []) {
+      if (!/html|embed/i.test(name)) continue;
+      const html = node.getAttribute(name) || "";
+      const match = html.match(/<iframe\b[^>]*?\ssrc\s*=\s*["']https:\/\/(?:www\.)?redgifs\.com\/ifr\/([a-z0-9-]+)\/?(?:\?[^"'<>]*)?["']/i);
+      if (match) return "https://www.redgifs.com/ifr/" + match[1];
+    }
+    return null;
+  }
+  function createEmbedWatch(recheck) {
+    const targets = /* @__PURE__ */ new Map();
+    const hosts = /* @__PURE__ */ new WeakMap();
+    let viewport;
+    function track(host, node) {
+      if (typeof IntersectionObserver !== "function") return;
+      if (!viewport) viewport = new IntersectionObserver((entries) => measureScan("inline-playback", () => {
+        const changed = new Set(entries.map(({ target }) => hosts.get(target) || target));
+        for (const host2 of changed) {
+          const current = targets.get(host2);
+          if (current) recheck(current, "intersection");
+        }
+      }));
+      hosts.set(node, host);
+      viewport.observe(host);
+      viewport.observe(node);
+    }
+    function forget(host) {
+      const entry = targets.get(host);
+      if (!entry) return;
+      targets.delete(host);
+      viewport?.unobserve(host);
+      if (hosts.get(entry.node) === host) {
+        hosts.delete(entry.node);
+        viewport.unobserve(entry.node);
+      }
+      entry.resize?.disconnect();
+      entry.changes?.disconnect();
+    }
+    function watch(entry) {
+      const { host, blur, node, owner, root } = entry;
+      const wake = (trigger) => {
+        if (targets.get(host) === entry) measureScan("inline-playback", () => recheck(entry, trigger));
+      };
+      if (typeof ResizeObserver === "function") {
+        entry.resize = new ResizeObserver(() => wake("resize"));
+        entry.resize.observe(node);
+      }
+      if (typeof MutationObserver === "function") {
+        const changes = entry.changes = new MutationObserver((records) => {
+          if (records.every((record) => record.target === host && [...record.addedNodes, ...record.removedNodes].every((el) => el.className === "tm-inline-playback"))) return;
+          wake("mutation");
+        });
+        changes.observe(host, { childList: true, subtree: true });
+        const attributeFilter = ["aria-busy", "hidden", "class", "style", "slot", "embed-html"];
+        for (const element of /* @__PURE__ */ new Set([blur, owner, node])) {
+          changes.observe(element, { attributeFilter });
+        }
+        if (root) changes.observe(root, { childList: true, characterData: true, subtree: true });
+        if (owner !== node && owner.shadowRoot) changes.observe(owner.shadowRoot, { childList: true, subtree: true });
+      }
+    }
+    function update(host, blur, postUrl, owner, active) {
+      if (!postUrl || owner?.reason !== "revealed-embed-present") return forget(host);
+      const nodes = host.querySelectorAll("shreddit-embed");
+      if (nodes.length !== 1 || !redgifsFrameUrl(nodes[0])) return forget(host);
+      const node = nodes[0];
+      const root = node.shadowRoot;
+      const previous = targets.get(host);
+      if (previous && previous.node === node && previous.root === root && previous.active === active && previous.owner === owner.node && previous.blur === blur && previous.postUrl === postUrl) return;
+      if (previous?.node === node) {
+        previous.resize?.disconnect();
+        previous.changes?.disconnect();
+      } else {
+        forget(host);
+        track(host, node);
+      }
+      const entry = { host, blur, postUrl, node, owner: owner.node, root, active };
+      targets.set(host, entry);
+      if (active) watch(entry);
+    }
+    function visibility() {
+      if (!targets.size) return;
+      measureScan("inline-playback", () => {
+        for (const entry of [...targets.values()]) recheck(entry, "visibility");
+      });
+    }
+    function prune(connected, retire) {
+      for (const [host, entry] of targets) {
+        if (connected(host, entry) && host.contains(entry.node) && host.contains(entry.owner)) continue;
+        forget(host);
+        retire(host, "detached");
+      }
+    }
+    return { update, forget, visibility, prune };
+  }
+
   // src/recovery/layers.mjs
   var customTargets = /* @__PURE__ */ new WeakMap();
   var installedHosts = /* @__PURE__ */ new Set();
@@ -1946,6 +2043,11 @@
         if (node.matches("shreddit-async-loader, shreddit-embed")) {
           Object.assign(item, describeEmbedWrapper(node));
           shadowContent = item.shadowContent;
+          if (node.matches("shreddit-embed")) {
+            item.viewport = snapshotHostViewport(node);
+            item.hasText = !item.children && Boolean(node.textContent?.trim());
+            if (shadowContent?.directChildren === 0) shadowContent.hasText = Boolean(node.shadowRoot.textContent?.trim());
+          }
         } else if (node.matches("video")) {
           item.videoWidth = node.videoWidth ?? null;
           item.videoHeight = node.videoHeight ?? null;
@@ -1981,15 +2083,6 @@
       ownerId: embedNodeIds.get(owner.node),
       visibility: document.visibilityState
     };
-  }
-  function redgifsFrameUrl(node) {
-    for (const name of node.getAttributeNames?.() || []) {
-      if (!/html|embed/i.test(name)) continue;
-      const html = node.getAttribute(name) || "";
-      const match = html.match(/<iframe\b[^>]*?\ssrc\s*=\s*["']https:\/\/(?:www\.)?redgifs\.com\/ifr\/([a-z0-9-]+)\/?(?:\?[^"'<>]*)?["']/i);
-      if (match) return "https://www.redgifs.com/ifr/" + match[1];
-    }
-    return null;
   }
   function originalGifUrl(src) {
     let url;
@@ -2042,12 +2135,12 @@
     const item = targets[0];
     const identity = { nodeId: item.nodeId, ownerId: sample.ownerId, src: item.src };
     if (item.tag === "shreddit-embed") {
-      if (!item.configuredFrame || item.children || item.shadowContent?.directChildren !== 0 || nodes.some((s) => s.tag === "shreddit-player")) return null;
+      if (!item.configuredFrame || !item.viewport.intersectsViewport || item.children || item.hasText || item.shadowContent?.directChildren !== 0 || item.shadowContent.hasText || nodes.some((s) => s.tag === "shreddit-player")) return null;
       const node = [...host.querySelectorAll("shreddit-embed")].find((el) => embedNodeIds.get(el) === item.nodeId);
-      if (!node || node.shadowRoot?.textContent?.trim()) return null;
+      if (!node) return null;
       const url = redgifsFrameUrl(node);
       item.recognizedRedgifsFrame = Boolean(url);
-      if (url) return { ...identity, reason: "empty-redgifs-frame", nativeRoot: node.shadowRoot, url };
+      if (url) return { ...identity, reason: "empty-redgifs-frame", url };
     } else if (failedGifPreview(item)) {
       const url = originalGifUrl(item.src);
       if (url) return { ...identity, reason: "failed-gif-preview", url };
@@ -2058,29 +2151,31 @@
     if (!state) return null;
     return { reason: state.reason, nodeId: state.nodeId, phase: state.phase };
   }
-  function logInlinePlayback(state, phase, cause) {
+  function logInlinePlayback(state, phase, cause, trigger) {
     state.phase = phase;
     recordDebug("inline-playback", {
       normalizedPostUrl: state.postUrl,
       ...describeInlinePlayback(state),
       cause,
+      trigger,
+      intendedWaitMs: phase === "waiting" ? CONFIG.fallbackDelayMs : void 0,
       elapsedMs: Math.round(nowMs() - state.since)
     });
   }
   function releaseInlineLayer(state) {
     clearTimeout(state.timer);
-    state.observer?.disconnect();
+    clearTimeout(state.confirmation);
     state.layer?.remove();
-    state.observer = state.layer = null;
+    state.layer = null;
     restorePosition(state.host);
   }
-  function retireInlinePlayback(host, cause) {
+  function retireInlinePlayback(host, cause, trigger) {
     const state = inlinePlayback.get(host);
     if (!state) return;
     inlinePlayback.delete(host);
     if (state.layer) noteIntegrity("retireLayer");
     releaseInlineLayer(state);
-    logInlinePlayback(state, "retired", cause);
+    logInlinePlayback(state, "retired", cause, trigger);
   }
   function samePlaybackIssue(state, issue, blur, postUrl) {
     return Boolean(issue && state && state.blur === blur && state.postUrl === postUrl && state.nodeId === issue.nodeId && state.ownerId === issue.ownerId && state.src === issue.src && state.url === issue.url);
@@ -2088,18 +2183,27 @@
   function playbackTargetConnected(host, state) {
     return host.isConnected && state.blur.isConnected && getOverlayHost(state.blur) === host && shouldHandleReason(getReason(state.blur)) && (!state.layer || state.layer.parentElement === host && state.layer.isConnected);
   }
-  function checkInlineTarget(host, state) {
+  function checkInlineTarget(host, state, trigger) {
     if (inlinePlayback.get(host) !== state) return false;
     const { blur, postUrl } = state;
     if (playbackTargetConnected(host, state) && normalizePostHref(resolvePostHref(blur, host)) === postUrl) {
       const owner = findNativeMediaOwner(host, blur);
       const sample = inspectNativeEmbed(host, blur, owner);
-      if (samePlaybackIssue(state, playbackIssue(host, sample, postUrl), blur, postUrl)) return true;
+      const matches = samePlaybackIssue(state, playbackIssue(host, sample, postUrl), blur, postUrl);
+      if (trigger === "confirmation" && sample) {
+        recordDebug("native-embed-state", {
+          normalizedPostUrl: postUrl,
+          trigger,
+          ...sample,
+          recovery: matches ? describeInlinePlayback(state) : null
+        }, host);
+      }
+      if (matches) return true;
     }
-    retireInlinePlayback(host, "target-or-native-state-changed");
+    retireInlinePlayback(host, "target-or-native-state-changed", trigger);
     return false;
   }
-  function mountInlinePlayback(host, state) {
+  function mountInlinePlayback(host, state, trigger) {
     const frame = state.reason === "empty-redgifs-frame";
     const layer = document.createElement("div");
     layer.className = "tm-inline-playback";
@@ -2119,7 +2223,7 @@
     }
     state.layer = layer;
     noteIntegrity("inlineAttempt");
-    logInlinePlayback(state, "loading");
+    logInlinePlayback(state, "loading", void 0, trigger);
     const finish = (cause) => measureScan("inline-playback", () => {
       if (state.phase !== "loading" || !checkInlineTarget(host, state)) return;
       clearTimeout(state.timer);
@@ -2134,47 +2238,76 @@
     media.addEventListener("load", () => finish("load"), { once: true });
     media.addEventListener("error", () => finish("error"), { once: true });
     state.timer = setTimeout(() => finish("timeout"), CONFIG.imagePreloadTimeoutMs);
-    if (frame && typeof MutationObserver === "function") {
-      state.observer = new MutationObserver(() => measureScan("inline-playback", () => checkInlineTarget(host, state)));
-      state.observer.observe(state.nativeRoot, { childList: true });
-    }
     forceRelative(host);
     media.src = state.url;
     root.appendChild(media);
     host.appendChild(layer);
   }
-  function refreshInlinePlayback(host, blur, postUrl, sample) {
+  function confirmPlayback(state, trigger) {
+    const { host } = state;
+    if (inlinePlayback.get(host) !== state || state.phase !== "waiting") return;
+    const remaining = CONFIG.fallbackDelayMs - (nowMs() - state.since);
+    if (remaining > 0) {
+      if (state.reason === "empty-redgifs-frame" && state.confirmation == null) {
+        state.confirmation = setTimeout(() => measureScan("inline-playback", () => {
+          state.confirmation = null;
+          confirmPlayback(state, "confirmation");
+        }), Math.ceil(remaining));
+      }
+      return;
+    }
+    clearTimeout(state.confirmation);
+    if (!checkInlineTarget(host, state, trigger)) return;
+    try {
+      mountInlinePlayback(host, state, trigger);
+    } catch (error) {
+      releaseInlineLayer(state);
+      logInlinePlayback(state, "failed", error?.name || "mount-error");
+    }
+  }
+  function refreshInlinePlayback(host, blur, postUrl, sample, trigger) {
     const issue = playbackIssue(host, sample, postUrl);
     let state = inlinePlayback.get(host);
     if (!samePlaybackIssue(state, issue, blur, postUrl) || !playbackTargetConnected(host, state)) {
-      retireInlinePlayback(host, "issue-changed-or-layer-lost");
+      retireInlinePlayback(host, "issue-changed-or-layer-lost", trigger);
       if (!issue) return null;
       state = { ...issue, host, blur, postUrl, since: nowMs(), phase: "waiting" };
       inlinePlayback.set(host, state);
+      if (issue.reason === "empty-redgifs-frame") logInlinePlayback(state, "waiting", void 0, trigger);
     }
-    if (state.phase === "waiting" && nowMs() - state.since >= CONFIG.fallbackDelayMs && checkInlineTarget(host, state)) {
-      try {
-        mountInlinePlayback(host, state);
-      } catch (error) {
-        releaseInlineLayer(state);
-        logInlinePlayback(state, "failed", error?.name || "mount-error");
-      }
-    }
+    confirmPlayback(state, trigger);
     return describeInlinePlayback(inlinePlayback.get(host));
   }
+  var embedWatch = createEmbedWatch((entry, trigger) => {
+    const { host, blur, postUrl } = entry;
+    if (!entry.active && (document.visibilityState !== "visible" || !snapshotHostViewport(host).intersectsViewport)) return;
+    if (!playbackTargetConnected(host, entry) || !host.contains(entry.node) || normalizePostHref(resolvePostHref(blur, host)) !== postUrl) {
+      embedWatch.forget(host);
+      retireInlinePlayback(host, "target-changed", trigger);
+      return;
+    }
+    refreshEmbed(host, blur, findNativeMediaOwner(host, blur, false), postUrl, trigger);
+  });
+  var handleEmbedVisibility = embedWatch.visibility;
   function pruneInlinePlayback() {
+    embedWatch.prune(playbackTargetConnected, retireInlinePlayback);
     for (const [host, state] of inlinePlayback) {
       if (!playbackTargetConnected(host, state)) retireInlinePlayback(host, "detached");
     }
   }
   function refreshPlayback(host, el, nativeOwner, normalizedPostUrl) {
     observeDirectGif(host, nativeOwner, normalizedPostUrl);
-    if (nativeOwner?.reason === "revealed-embed-present" && shouldSampleEmbed(host, normalizedPostUrl)) {
+    refreshEmbed(host, el, nativeOwner, normalizedPostUrl, isIntegrityPass() ? "integrity" : "scan");
+  }
+  function refreshEmbed(host, el, nativeOwner, normalizedPostUrl, trigger) {
+    const sampleEmbed = nativeOwner?.reason === "revealed-embed-present" && shouldSampleEmbed(host, normalizedPostUrl);
+    embedWatch.update(host, el, normalizedPostUrl, nativeOwner, sampleEmbed && document.visibilityState === "visible");
+    if (sampleEmbed) {
       const sample = inspectNativeEmbed(host, el, nativeOwner);
-      const recovery = refreshInlinePlayback(host, el, normalizedPostUrl, sample);
-      recordDebug("native-embed-state", { normalizedPostUrl, ...sample, recovery }, host);
+      const recovery = refreshInlinePlayback(host, el, normalizedPostUrl, sample, trigger);
+      recordDebug("native-embed-state", { normalizedPostUrl, trigger, ...sample, recovery }, host);
     } else {
-      retireInlinePlayback(host, "native-owner-or-viewport-changed");
+      retireInlinePlayback(host, "native-owner-or-viewport-changed", trigger);
     }
   }
 
@@ -3326,6 +3459,7 @@
     resourceTimingDiagnostics.start();
     scan(document, "startup");
     performanceDiagnostics.start();
+    document.addEventListener("visibilitychange", handleEmbedVisibility);
     document.addEventListener("load", handleNativeImageEvent, true);
     document.addEventListener("error", handleNativeImageEvent, true);
     if (document.body) {

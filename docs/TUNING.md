@@ -20,7 +20,7 @@ Hiding a background does not stop its request. Check [source sharing](DEBUGGING.
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `fallbackViewportMarginPx` | `1000` | Vertical range in pixels for ordinary reconstruction. Native reveal still runs for distant posts. |
-| `fallbackDelayMs` | `1200` | Wait in milliseconds from the first eligible decision for the same card and post. Also sets the minimum separation between qualifying visible samples for [inline playback](ARCHITECTURE.md#seamless-inline-playback). |
+| `fallbackDelayMs` | `1200` | Wait in milliseconds from the first eligible decision for the same card and post. Also sets the minimum separation between qualifying visible samples for [inline playback](ARCHITECTURE.md#seamless-inline-playback). An empty RedGIFs embed gets a dedicated check at this deadline. The browser can run it later. |
 | `imagePreloadTimeoutMs` | `8000` | Deadline in milliseconds for each image preload and for loading an inline substitute, including the RedGIFs frame. |
 | `metadataTimeoutMs` | `10000` | Shared time budget in milliseconds for a post lookup, from sending the request through reading the JSON body. A shorter budget can interrupt slow but working requests. |
 | `videoRecoveryTimeoutMs` | `1800` | Check whether a reconstructed video needs controls if playback has not started. A playback error or rejected play request can expose controls earlier. |
