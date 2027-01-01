@@ -1,4 +1,23 @@
 # Changelog
+## 1.11.0 - 2027-01-01T02:36:18.629Z
+Previous: 1.10.1
+Commit: e728fc9
+Changes:
+- Offer click-only alternatives for an empty configured RedGIFs embed or failed Reddit GIF video preview after repeated visible evidence. Recheck the target before opening a new tab.
+- Report exact backdrop URL reuse, image IDs and matching request durations across the session without changing loading behavior.
+
+Recent history before this release:
+- Trace hidden post startup and inspect embed shadow content
+- Trace embedded playback and fix decorative layers, lightbox ownership and stale recovery
+- Remove native image grace and trace detached image state
+- Suppress fallback during native image replacement
+- Fix false recovery controls and improve load diagnostics
+- Restore fast recovery and preload nearby native pictures
+- Wait for unfinished native pictures before automatic recovery
+- Clarify native image identity and compact snapshot rows losslessly
+- Retain observed image request timings beyond browser buffer
+- Preserve complete diagnostic history without logging caps
+
 ## 1.10.1 - 2027-01-01T02:20:49.004Z
 Previous: 1.10.0
 Commit: 268a0db

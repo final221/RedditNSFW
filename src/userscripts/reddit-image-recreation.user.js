@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.51
+// @version      1.52
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -11,7 +11,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '1.51';
+    const SCRIPT_VERSION = '1.52';
     const CONFIG = {
         fallbackDelayMs: 1200,
         preloadNativeImages: true,
@@ -544,7 +544,8 @@
             pagePerformance: performanceDiagnostics.snapshot(),
             resourceTiming: resourceTimingDiagnostics.snapshot(),
             nativePreloading: nativeImagePreloader.snapshot(),
-            mediaDiagnostics: collectMediaDiagnostics(containers)
+            mediaDiagnostics: collectMediaDiagnostics(containers),
+            backgroundRequests: collectBackgroundRequests()
         };
     }
 
@@ -1788,6 +1789,103 @@
         };
     }
 
+    // Never transplant Reddit's markup or start a second player. Extract only a
+    // canonical HTTPS frame address for the user to open explicitly.
+    function redgifsFrameUrl(node) {
+        for (const name of node.getAttributeNames?.() || []) {
+            if (!/html|embed/i.test(name)) continue;
+            const html = node.getAttribute(name) || '';
+            const match = html.match(/<iframe\b[^>]*?\ssrc\s*=\s*["']https:\/\/(?:www\.)?redgifs\.com\/ifr\/([a-z0-9-]+)\/?(?:\?[^"'<>]*)?["']/i);
+            if (match) return 'https://www.redgifs.com/ifr/' + match[1];
+        }
+        return null;
+    }
+
+    function playbackIssue(host, sample, postUrl) {
+        if (!sample || !postUrl || sample.visibility !== 'visible' || !sample.viewport.intersectsViewport) return null;
+        const nodes = sample.surfaces;
+        if (nodes.some(s => s.usable || s.busy || ['iframe', 'object', 'embed', 'canvas'].includes(s.tag))) return null;
+        const targets = nodes.filter(s => s.tag === 'video' || s.tag === 'shreddit-embed');
+        if (targets.length !== 1 || !targets[0].visible) return null;
+        const item = targets[0];
+        const identity = { nodeId: item.nodeId, ownerId: sample.ownerId, src: item.src };
+        if (item.tag === 'shreddit-embed') {
+            if (!item.configuredFrame || item.children || item.shadowContent?.directChildren !== 0 ||
+                nodes.some(s => s.tag === 'shreddit-player')) return null;
+            const node = [...host.querySelectorAll('shreddit-embed')].find(el => embedNodeIds.get(el) === item.nodeId);
+            if (!node || node.shadowRoot?.textContent?.trim()) return null;
+            const url = redgifsFrameUrl(node);
+            item.recognizedRedgifsFrame = Boolean(url);
+            if (url) return { ...identity, reason: 'empty-redgifs-frame', label: 'Open RedGIFs', url };
+        } else if (item.error?.code === 4 && item.readyState === 0 && item.networkState === 3 &&
+            !item.totalVideoFrames && !item.videoWidth && !item.videoHeight && !item.currentTime && item.paused) {
+            let url;
+            try { url = new URL(item.src); } catch { return null; }
+            if (url.origin === 'https://preview.redd.it' && /^\/[a-z0-9]+\.gif$/i.test(url.pathname) &&
+                url.searchParams.get('format') === 'mp4' && !url.searchParams.has('blur')) {
+                return { ...identity, reason: 'failed-gif-preview', label: 'Try original GIF',
+                    url: 'https://i.redd.it' + url.pathname };
+            }
+        }
+        return null;
+    }
+
+    const playbackActions = new WeakMap();
+    function samePlaybackIssue(state, issue, blur, postUrl) {
+        return Boolean(issue && state && state.blur === blur && state.postUrl === postUrl &&
+            state.nodeId === issue.nodeId && state.ownerId === issue.ownerId &&
+            state.src === issue.src && state.url === issue.url);
+    }
+
+    function clearPlaybackAction(host) {
+        const state = playbackActions.get(host);
+        if (!state) return;
+        state.button?.remove();
+        playbackActions.delete(host);
+        recordDebug('playback-action-cleared', { normalizedPostUrl: state.postUrl, reason: state.reason,
+            nodeId: state.nodeId, wasShown: Boolean(state.button) });
+    }
+
+    function refreshPlaybackAction(host, blur, postUrl, sample) {
+        const issue = playbackIssue(host, sample, postUrl);
+        let state = playbackActions.get(host);
+        if (!samePlaybackIssue(state, issue, blur, postUrl)) {
+            if (state) clearPlaybackAction(host);
+            if (!issue) return null;
+            state = { ...issue, blur, postUrl, since: nowMs(), button: null };
+            playbackActions.set(host, state);
+        }
+        const result = { reason: issue.reason, nodeId: issue.nodeId, shown: false };
+        if (nowMs() - state.since < CONFIG.fallbackDelayMs) return result;
+        result.shown = true;
+        if (state.button?.parentElement === host && state.button.isConnected) return result;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'tm-playback-action';
+        button.textContent = issue.label;
+        button.title = issue.label + ' in a new tab';
+        button.style.cssText = 'position:absolute;bottom:8px;right:8px;z-index:9999;cursor:pointer;' +
+            'color:white;background:#202020;border:1px solid #888;border-radius:12px;padding:6px 10px;font:600 12px sans-serif';
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (playbackActions.get(host) !== state || state.button !== button) return;
+            const current = host.isConnected && blur.isConnected && button.parentElement === host &&
+                getOverlayHost(blur) === host && normalizePostHref(resolvePostHref(blur, host)) === postUrl;
+            const live = current ? inspectNativeEmbed(host, blur, findNativeMediaOwner(host, blur)) : null;
+            if (!samePlaybackIssue(state, playbackIssue(host, live, postUrl), blur, postUrl)) {
+                clearPlaybackAction(host);
+                return;
+            }
+            recordDebug('playback-action-open', { normalizedPostUrl: postUrl, ...result });
+            window.open(issue.url, '_blank', 'noopener,noreferrer');
+        });
+        forceRelative(host);
+        state.button = button;
+        host.appendChild(button);
+        return result;
+    }
+
     function describeResourceTiming(resource) {
         return {
             startTimeMs: resource.startTime, durationMs: resource.duration, responseEndMs: resource.responseEnd,
@@ -1879,11 +1977,35 @@
         };
     }
 
+    // Index exact source observations, including clones and posts later removed.
+    // Avoid counting the same resource once per image element.
+    const imageRolesBySource = new Map();
+    function collectBackgroundRequests() {
+        const rows = [];
+        for (const [src, roles] of imageRolesBySource) {
+            if (!roles.background.size) continue;
+            const timings = resourceTimingDiagnostics.read(src);
+            rows.push({
+                src, backgroundImageIds: [...roles.background], otherImageIds: [...roles.other],
+                requestCount: timings?.length ?? null,
+                durationsMs: timings?.map(timing => timing.durationMs) ?? null
+            });
+        }
+        return rows;
+    }
+
     function observeNativeImageSource(node, src) {
         let observation = nativeImageObservations.get(node);
-        if (!observation || observation.src !== src) {
-            observation = { imageId: observation?.imageId ?? ++nextNativeImageId, src, firstSeenMs: Math.round(nowMs()) };
+        const backdrop = isBackdrop(node);
+        if (!observation || observation.src !== src || observation.backdrop !== backdrop) {
+            const firstSeenMs = observation && observation.src === src ? observation.firstSeenMs : Math.round(nowMs());
+            observation = { imageId: observation?.imageId ?? ++nextNativeImageId, src, firstSeenMs, backdrop };
             nativeImageObservations.set(node, observation);
+            if (src) {
+                if (!imageRolesBySource.has(src)) imageRolesBySource.set(src, { background: new Set(), other: new Set() });
+                const roles = imageRolesBySource.get(src);
+                (backdrop ? roles.background : roles.other).add(observation.imageId);
+            }
         }
         return observation;
     }
@@ -1906,7 +2028,7 @@
                 }
                 return {
                     src, imageId: observation.imageId, firstSeenMs: observation.firstSeenMs,
-                    ...(isBackdrop(node) ? { decorativeBackground: true, visibility: getComputedStyle(node).visibility } : {}),
+                    ...(observation.backdrop ? { decorativeBackground: true, visibility: getComputedStyle(node).visibility } : {}),
                     complete: node.complete ?? null,
                     naturalWidth: node.naturalWidth ?? null, naturalHeight: node.naturalHeight ?? null,
                     loading: node.getAttribute('loading'), decoding: node.getAttribute('decoding'),
@@ -1950,6 +2072,7 @@
             imageState: {
                 imageId: observation.imageId, firstSeenMs: observation.firstSeenMs,
                 sourceObservedWaitMs: Math.max(0, Math.round(nowMs() - observation.firstSeenMs)),
+                decorativeBackground: observation.backdrop, loading: image.getAttribute('loading'),
                 complete: image.complete ?? null, naturalWidth: image.naturalWidth ?? null, naturalHeight: image.naturalHeight ?? null,
                 renderedBox: { width: Math.round(imageBox.width), height: Math.round(imageBox.height) },
                 candidate: renderState.candidate, candidateReason: renderState.candidateReason,
@@ -2934,7 +3057,11 @@
         const nativeOwner = findNativeMediaOwner(host, el);
         const initialBlockers = collectFallbackBlockers(host, el, nativeOwner);
         if (nativeOwner?.reason === 'revealed-embed-present' && shouldSampleEmbed(host, normalizedPostUrl)) {
-            recordDebug('native-embed-state', { normalizedPostUrl, ...inspectNativeEmbed(host, el, nativeOwner) }, host);
+            const sample = inspectNativeEmbed(host, el, nativeOwner);
+            const action = refreshPlaybackAction(host, el, normalizedPostUrl, sample);
+            recordDebug('native-embed-state', { normalizedPostUrl, ...sample, action }, host);
+        } else {
+            clearPlaybackAction(host);
         }
         const externalImage = nativeOwner?.node.matches('img') && !host.contains(nativeOwner.node);
         const nativeState = describeNativeOwner(nativeOwner, externalImage);

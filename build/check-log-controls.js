@@ -458,6 +458,8 @@ async function run() {
     await checkRecoveryTargets(reporter);
     checkExternalOwnership(reporter);
     checkEmbedDiagnostics(reporter);
+    await checkPlaybackActions(reporter);
+    checkBackdropSharing();
     checkPerformanceDiagnostics(reporter);
     checkResourceTiming(reporter);
     await button.emit('click');
@@ -474,7 +476,7 @@ async function run() {
     assert.equal(expanded.split('test: uncapped-event').length - 1, 5000, 'all exported events retain their timestamps');
     assert.ok(expanded.includes('{"i":0}') && expanded.includes('{"i":4999}'));
     assert.ok(!reporter.format().includes('events discarded'));
-    console.log('[check-log-controls] Passed card reuse, missing overlays, lightboxes, moved images, nested player diagnostics, truthful recovery controls/manual retry, copy/download controls, complete-session retention, shared repeat payloads, lossless report references, coalesced native callbacks, complete observed request timing, compact event details, scan timing, foreground timer/frame gaps, native load handoff/sizing, native-player diagnostics, complete snapshots, and URL redaction checks.');
+    console.log('[check-log-controls] Passed click-only embed and GIF recovery, backdrop source sharing, card reuse, missing overlays, lightboxes, moved images, nested player diagnostics, truthful recovery controls/manual retry, copy/download controls, complete-session retention, shared repeat payloads, lossless report references, coalesced native callbacks, complete observed request timing, compact event details, scan timing, foreground timer/frame gaps, native load handoff/sizing, native-player diagnostics, complete snapshots, and URL redaction checks.');
 }
 
 function restoreReferences(report) {
@@ -749,6 +751,124 @@ function checkEmbedDiagnostics(reporter) {
     assert.ok(!JSON.stringify(populated).includes('PRIVATE_'));
     assert.ok(subject.collectMediaDiagnostics([blur]).posts[0].embed);
     assert.equal(host.dataset.tmOverlayBuilt, undefined);
+}
+
+async function checkPlaybackActions(reporter) {
+    const savedClock = clockMs;
+    const { host, blur } = mediaCard();
+    const embed = new Element('shreddit-embed');
+    const loader = new Element('shreddit-async-loader');
+    loader.box = embed.box = host.box;
+    loader.revealedSlot = new Element();
+    host.appendChild(loader);
+    loader.appendChild(embed);
+    const find = host.querySelectorAll.bind(host);
+    host.querySelectorAll = selector => selector === 'shreddit-embed' ? loader.querySelectorAll(selector) : find(selector);
+    const shadow = embed.attachShadow();
+    const frameUrl = 'https://www.redgifs.com/ifr/example';
+    embed.getAttributeNames = () => ['embed-html'];
+    embed.attrs['embed-html'] = '<iframe src="' + frameUrl + '"></iframe>';
+    const opened = [];
+    context.window.open = (...args) => opened.push(args);
+    const action = () => host.querySelector(':scope > .tm-playback-action');
+    const scan = ms => {
+        clockMs += ms;
+        subject.scheduleFallbackBuild(blur, null, context.location.href);
+        return action();
+    };
+    const click = button => button.emit('click', { stopPropagation() {}, preventDefault() {} });
+    document.visibilityState = 'hidden';
+    assert.equal(scan(1500), null);
+    document.visibilityState = 'visible';
+    assert.equal(scan(1500), null, 'background startup cannot count as visible failure');
+    assert.equal(scan(1199), null);
+    const link = scan(301);
+    assert.equal(link.textContent, 'Open RedGIFs');
+    assert.equal(scan(100), link, 'the same failure keeps one small action');
+    assert.equal(opened.length, 0, 'no automatic external navigation');
+    await click(link);
+    assert.deepEqual(opened[0], [frameUrl, '_blank', 'noopener,noreferrer']);
+    const frame = new Element('iframe');
+    shadow.appendChild(frame);
+    await click(link);
+    assert.equal(opened.length, 1, 'a late frame invalidates even a click before the next scan');
+    assert.equal(action(), null);
+    assert.equal(scan(1500), null);
+    frame.remove();
+    for (const bad of ['https://www.redgifs.com.other.test/ifr/id', 'javascript:alert(1)', 'https://www.redgifs.com/ifr/id/extra']) {
+        embed.attrs['embed-html'] = '<iframe src="' + bad + '"></iframe>';
+        scan(1500);
+        assert.equal(scan(1500), null);
+    }
+    embed.attrs['embed-html'] = '<iframe src="' + frameUrl + '"></iframe>';
+    shadow.textContent = 'PRIVATE_MESSAGE';
+    scan(1500);
+    assert.equal(scan(1500), null, 'a visible text-only response is not empty');
+    shadow.textContent = '';
+    embed.attrs['aria-busy'] = 'true';
+    scan(1500);
+    assert.equal(scan(1500), null, 'a busy embed is not a failure');
+    embed.remove();
+    const video = new Element('video');
+    Object.assign(video, { readyState: 0, networkState: 3, paused: true, currentTime: 0, box: host.box,
+        error: { code: 4, message: 'Failed to open media' }, videoWidth: 0, videoHeight: 0 });
+    video.attrs.src = 'https://preview.redd.it/example.gif?width=360&format=mp4&s=signed';
+    loader.attachShadow().appendChild(video);
+    assert.equal(scan(1500), null);
+    const gif = scan(1500);
+    assert.equal(gif.textContent, 'Try original GIF');
+    await click(gif);
+    assert.equal(opened[1][0], 'https://i.redd.it/example.gif');
+    video.error = null;
+    assert.equal(scan(1500), null, 'a paused or loading video stays native');
+    video.error = { code: 4 };
+    scan(1500);
+    const stale = scan(1500);
+    video.attrs.src = 'https://preview.redd.it/other.gif?format=mp4';
+    await click(stale);
+    assert.equal(opened.length, 2, 'replaced sources invalidate the click');
+    video.getVideoPlaybackQuality = () => ({totalVideoFrames: 12, droppedVideoFrames: 0});
+    scan(1500);
+    assert.equal(scan(1500), null, 'a player with frames is left alone');
+    delete video.getVideoPlaybackQuality;
+    video.attrs.src = 'https://preview.redd.it/example.gif?format=mp4&blur=40';
+    scan(1500);
+    assert.equal(scan(1500), null, 'never derive a recovery URL from a blurred source');
+    assert.equal(host.dataset.tmOverlayBuilt, undefined);
+    assert.ok(reporter.entries.some(e => e.event === 'playback-action-open'));
+    delete context.window.open;
+    clockMs = savedClock;
+}
+
+function checkBackdropSharing() {
+    const { host } = mediaCard();
+    const src = 'https://preview.redd.it/backdrop.gif?auto=webp';
+    context.performance.getEntriesByName = name => name === src ? [
+        { startTime: 50, duration: 132, responseEnd: 182, initiatorType: 'img' }
+    ] : [];
+    const bg = new Element('img');
+    bg.attrs.src = src;
+    bg.className = 'post-background-image-filter';
+    host.appendChild(bg);
+    const read = () => subject.collectPageSnapshot().backgroundRequests.find(r => r.src === src);
+    subject.collectNativeImageDiagnostics(host);
+    assert.equal(read().otherImageIds.length, 0);
+    const foreground = new Element('img');
+    foreground.attrs.src = 'https://i.redd.it/backdrop.gif';
+    host.appendChild(foreground);
+    subject.collectNativeImageDiagnostics(host);
+    assert.equal(read().otherImageIds.length, 0, 'distinct preview and original URLs stay separate');
+    foreground.attrs.src = src;
+    subject.collectNativeImageDiagnostics(host);
+    subject.collectNativeImageDiagnostics(host);
+    foreground.remove();
+    assert.equal(read().otherImageIds.length, 1, 'exact reuse survives removal and repeated sampling');
+    assert.equal(read().backgroundImageIds.length, 1);
+    assert.notEqual(read().backgroundImageIds[0], read().otherImageIds[0]);
+    assert.equal(bg.attrs.src, src);
+    assert.equal(read().requestCount, 1, 'two image nodes share one matching browser entry');
+    assert.equal(read().durationsMs[0], 132);
+    delete context.performance.getEntriesByName;
 }
 
 function checkNativeLoading(reporter) {
