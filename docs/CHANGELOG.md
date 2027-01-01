@@ -1,4 +1,24 @@
 # Changelog
+## 1.12.0 - 2027-01-01T02:50:50.325Z
+Previous: 1.11.0
+Commit: 89d16fc
+Changes:
+- Restore empty recognized RedGIFs embeds and failed Reddit GIF previews automatically in place. Yield to returning native media.
+- Remove playback buttons, loading overlays and manual recovery prompts. Retry transient metadata and media failures silently once with backoff and fresh ownership checks.
+- Retain diagnostic evidence for inline playback, retries, failure and retirement.
+
+Recent history before this release:
+- Offer validated playback alternatives and trace background request sharing
+- Trace hidden post startup and inspect embed shadow content
+- Trace embedded playback and fix decorative layers, lightbox ownership and stale recovery
+- Remove native image grace and trace detached image state
+- Suppress fallback during native image replacement
+- Fix false recovery controls and improve load diagnostics
+- Restore fast recovery and preload nearby native pictures
+- Wait for unfinished native pictures before automatic recovery
+- Clarify native image identity and compact snapshot rows losslessly
+- Retain observed image request timings beyond browser buffer
+
 ## 1.11.0 - 2027-01-01T02:36:18.629Z
 Previous: 1.10.1
 Commit: e728fc9

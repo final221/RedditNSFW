@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.52
+// @version      1.53
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -11,7 +11,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '1.52';
+    const SCRIPT_VERSION = '1.53';
     const CONFIG = {
         fallbackDelayMs: 1200,
         preloadNativeImages: true,
@@ -513,6 +513,7 @@
                     blockers: collectFallbackBlockers(host, blur, owner),
                     nativeOwner: describeNativeOwner(owner, true),
                     embed: inspectNativeEmbed(host, blur, owner),
+                    inlinePlayback: describeInlinePlayback(inlinePlayback.get(host)),
                     nativeImages: collectNativeImageDiagnostics(host, true, resourceCache),
                     fallbackVideo: describeNativeOwner({ node: host?.querySelector('.tm-unblur-media-layer video'), reason: 'fallback-video' }, true)
                 };
@@ -725,7 +726,7 @@
         }
     }
 
-    async function fetchPostData(postHref) {
+    async function fetchPostData(postHref, lookup = {}) {
         try {
             const normalizedHref = normalizePostHref(postHref) || postHref;
             const postUrl = new URL(normalizedHref, location.origin);
@@ -733,7 +734,9 @@
             recordDebug('fetch-post-data', { inputHref: postHref, normalizedHref, postPath });
 
             if (mediaCache.has(postPath)) {
-                return mediaCache.get(postPath);
+                const cached = mediaCache.get(postPath);
+                lookup.request = cached.request;
+                return cached.promise;
             }
 
             const jsonUrl = `${postPath}/.json?raw_json=1`;
@@ -762,7 +765,8 @@
                     request: { ...request, elapsedMs: Math.round(nowMs() - fetchStartedAt) } });
                 return null;
             });
-            mediaCache.set(postPath, cached);
+            lookup.request = request;
+            mediaCache.set(postPath, { promise: cached, request });
             return await cached;
         } catch (err) {
             recordDebug('fetch-post-url-failed', { postHref, error: err?.message || String(err) });
@@ -1239,28 +1243,25 @@
     function removeCustomLayer(host) {
         if (!(host instanceof Element)) return;
         host.querySelectorAll(':scope > .tm-unblur-media-layer').forEach(el => el.remove());
-        host.querySelectorAll(':scope > .tm-nsfw-overlay').forEach(el => el.remove());
         if (host.dataset.tmFallbackMinHeightApplied === '1') {
             host.style.minHeight = host.dataset.tmFallbackPrevMinHeight || '';
             delete host.dataset.tmFallbackMinHeightApplied;
             delete host.dataset.tmFallbackPrevMinHeight;
         }
-        delete host.dataset.tmOverlayBuilt;
         delete host.dataset.tmMediaBuilt;
         customTargets.delete(host);
     }
 
     function reconcileCustomLayer(host, blur, normalizedPostUrl) {
         const target = customTargets.get(host);
-        const overlay = host.dataset.tmOverlayBuilt === '1';
-        const media = host.dataset.tmMediaBuilt === '1';
-        if (!target && !overlay && !media) return;
+        if (!target && host.dataset.tmMediaBuilt !== '1') return;
         const changed = target && (target.blur !== blur || target.url !== normalizedPostUrl);
-        const layer = host.querySelector(overlay ? ':scope > .tm-nsfw-overlay' : ':scope > .tm-unblur-media-layer');
-        if (!changed && layer && (!target || target.layer === layer) && (!overlay || layer.querySelector('button'))) return;
+        if (!changed && target && !target.layer) return;
+        const layer = host.querySelector(':scope > .tm-unblur-media-layer');
+        if (!changed && layer && (!target || target.layer === layer)) return;
         recordDebug(changed ? 'fallback-target-changed' : 'fallback-layer-lost', {
             normalizedPostUrl, previousPostUrl: target?.url ?? null,
-            layer: overlay ? 'overlay' : 'media', currentUrl: location.href
+            layer: target?.phase || 'media', currentUrl: location.href
         });
         removeCustomLayer(host);
     }
@@ -1744,7 +1745,8 @@
         const surfaces = [];
         let openShadowRoots = 0;
         function visit(node, depth, content = null) {
-            if (node.matches('.tm-unblur-media-layer, .tm-nsfw-overlay')) return;
+            if (node.matches('.tm-unblur-media-layer, .tm-nsfw-overlay, .tm-inline-playback') ||
+                node === inlinePlayback.get(host)?.layer) return;
             if (content) countShadowContent(node, content);
             let shadowContent = null;
             if (node === owner.node || node.matches('video, iframe, embed, object, canvas, shreddit-player, shreddit-embed, shreddit-async-loader, img')) {
@@ -1789,8 +1791,7 @@
         };
     }
 
-    // Never transplant Reddit's markup or start a second player. Extract only a
-    // canonical HTTPS frame address for the user to open explicitly.
+    // Only the canonical provider address is reused. Never transplant Reddit's HTML.
     function redgifsFrameUrl(node) {
         for (const name of node.getAttributeNames?.() || []) {
             if (!/html|embed/i.test(name)) continue;
@@ -1816,74 +1817,140 @@
             if (!node || node.shadowRoot?.textContent?.trim()) return null;
             const url = redgifsFrameUrl(node);
             item.recognizedRedgifsFrame = Boolean(url);
-            if (url) return { ...identity, reason: 'empty-redgifs-frame', label: 'Open RedGIFs', url };
+            if (url) return { ...identity, reason: 'empty-redgifs-frame', nativeRoot: node.shadowRoot, url };
         } else if (item.error?.code === 4 && item.readyState === 0 && item.networkState === 3 &&
             !item.totalVideoFrames && !item.videoWidth && !item.videoHeight && !item.currentTime && item.paused) {
             let url;
             try { url = new URL(item.src); } catch { return null; }
             if (url.origin === 'https://preview.redd.it' && /^\/[a-z0-9]+\.gif$/i.test(url.pathname) &&
                 url.searchParams.get('format') === 'mp4' && !url.searchParams.has('blur')) {
-                return { ...identity, reason: 'failed-gif-preview', label: 'Try original GIF',
+                return { ...identity, reason: 'failed-gif-preview',
                     url: 'https://i.redd.it' + url.pathname };
             }
         }
         return null;
     }
 
-    const playbackActions = new WeakMap();
+    // A separate shadow tree keeps the substitute out of native player and image queries.
+    // Only confirmed, visible failures enter the map. The integrity pass retires detached hosts.
+    const inlinePlayback = new Map();
+
+    function describeInlinePlayback(state) {
+        if (!state) return null;
+        return { reason: state.reason, nodeId: state.nodeId, phase: state.phase };
+    }
+
+    function logInlinePlayback(state, phase, cause) {
+        state.phase = phase;
+        recordDebug('inline-playback', {
+            normalizedPostUrl: state.postUrl, ...describeInlinePlayback(state), cause,
+            elapsedMs: Math.round(nowMs() - state.since)
+        });
+    }
+
+    function releaseInlineLayer(state) {
+        clearTimeout(state.timer);
+        state.observer?.disconnect();
+        state.layer?.remove();
+        state.observer = state.layer = null;
+    }
+
+    function retireInlinePlayback(host, cause) {
+        const state = inlinePlayback.get(host);
+        if (!state) return;
+        inlinePlayback.delete(host);
+        releaseInlineLayer(state);
+        logInlinePlayback(state, 'retired', cause);
+    }
+
     function samePlaybackIssue(state, issue, blur, postUrl) {
         return Boolean(issue && state && state.blur === blur && state.postUrl === postUrl &&
             state.nodeId === issue.nodeId && state.ownerId === issue.ownerId &&
             state.src === issue.src && state.url === issue.url);
     }
 
-    function clearPlaybackAction(host) {
-        const state = playbackActions.get(host);
-        if (!state) return;
-        state.button?.remove();
-        playbackActions.delete(host);
-        recordDebug('playback-action-cleared', { normalizedPostUrl: state.postUrl, reason: state.reason,
-            nodeId: state.nodeId, wasShown: Boolean(state.button) });
+    function playbackTargetConnected(host, state) {
+        return host.isConnected && state.blur.isConnected && getOverlayHost(state.blur) === host &&
+            shouldHandleReason(getReason(state.blur)) &&
+            (!state.layer || (state.layer.parentElement === host && state.layer.isConnected));
     }
 
-    function refreshPlaybackAction(host, blur, postUrl, sample) {
-        const issue = playbackIssue(host, sample, postUrl);
-        let state = playbackActions.get(host);
-        if (!samePlaybackIssue(state, issue, blur, postUrl)) {
-            if (state) clearPlaybackAction(host);
-            if (!issue) return null;
-            state = { ...issue, blur, postUrl, since: nowMs(), button: null };
-            playbackActions.set(host, state);
+    function checkInlineTarget(host, state) {
+        if (inlinePlayback.get(host) !== state) return false;
+        const { blur, postUrl } = state;
+        if (playbackTargetConnected(host, state) && normalizePostHref(resolvePostHref(blur, host)) === postUrl) {
+            const owner = findNativeMediaOwner(host, blur);
+            const sample = inspectNativeEmbed(host, blur, owner);
+            if (samePlaybackIssue(state, playbackIssue(host, sample, postUrl), blur, postUrl)) return true;
         }
-        const result = { reason: issue.reason, nodeId: issue.nodeId, shown: false };
-        if (nowMs() - state.since < CONFIG.fallbackDelayMs) return result;
-        result.shown = true;
-        if (state.button?.parentElement === host && state.button.isConnected) return result;
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'tm-playback-action';
-        button.textContent = issue.label;
-        button.title = issue.label + ' in a new tab';
-        button.style.cssText = 'position:absolute;bottom:8px;right:8px;z-index:9999;cursor:pointer;' +
-            'color:white;background:#202020;border:1px solid #888;border-radius:12px;padding:6px 10px;font:600 12px sans-serif';
-        button.addEventListener('click', event => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (playbackActions.get(host) !== state || state.button !== button) return;
-            const current = host.isConnected && blur.isConnected && button.parentElement === host &&
-                getOverlayHost(blur) === host && normalizePostHref(resolvePostHref(blur, host)) === postUrl;
-            const live = current ? inspectNativeEmbed(host, blur, findNativeMediaOwner(host, blur)) : null;
-            if (!samePlaybackIssue(state, playbackIssue(host, live, postUrl), blur, postUrl)) {
-                clearPlaybackAction(host);
+        retireInlinePlayback(host, 'target-or-native-state-changed');
+        return false;
+    }
+
+    function mountInlinePlayback(host, state) {
+        const frame = state.reason === 'empty-redgifs-frame';
+        const layer = document.createElement('div');
+        layer.className = 'tm-inline-playback';
+        layer.style.cssText = 'position:absolute;inset:0;z-index:9998;overflow:hidden;background:#000;';
+        layer.style.visibility = 'hidden';
+        const root = layer.attachShadow({ mode: 'open' });
+        const media = document.createElement(frame ? 'iframe' : 'img');
+        media.style.cssText = 'display:block;width:100%;height:100%;border:0;object-fit:contain;background:#000;';
+        media.referrerPolicy = 'no-referrer';
+        if (frame) {
+            media.title = 'RedGIFs player';
+            media.allow = 'autoplay; fullscreen; picture-in-picture';
+            media.allowFullscreen = true;
+            media.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+        } else {
+            media.alt = 'Animated image';
+        }
+        state.layer = layer;
+        logInlinePlayback(state, 'loading');
+        const finish = cause => measureScan('inline-playback', () => {
+            if (state.phase !== 'loading' || !checkInlineTarget(host, state)) return;
+            clearTimeout(state.timer);
+            if (cause !== 'load' || (!frame && !(media.naturalWidth > 0 && media.naturalHeight > 0))) {
+                releaseInlineLayer(state);
+                logInlinePlayback(state, 'failed', cause === 'load' ? 'empty-image' : cause);
                 return;
             }
-            recordDebug('playback-action-open', { normalizedPostUrl: postUrl, ...result });
-            window.open(issue.url, '_blank', 'noopener,noreferrer');
+            layer.style.visibility = 'visible';
+            // A cross-origin frame load cannot establish that the video played.
+            logInlinePlayback(state, frame ? 'frame-load' : 'image-load');
         });
+        media.addEventListener('load', () => finish('load'), { once: true });
+        media.addEventListener('error', () => finish('error'), { once: true });
+        state.timer = setTimeout(() => finish('timeout'), CONFIG.imagePreloadTimeoutMs);
+        if (frame && typeof MutationObserver === 'function') {
+            state.observer = new MutationObserver(() => measureScan('inline-playback', () => checkInlineTarget(host, state)));
+            state.observer.observe(state.nativeRoot, { childList: true });
+        }
         forceRelative(host);
-        state.button = button;
-        host.appendChild(button);
-        return result;
+        media.src = state.url;
+        root.appendChild(media);
+        host.appendChild(layer);
+    }
+
+    function refreshInlinePlayback(host, blur, postUrl, sample) {
+        const issue = playbackIssue(host, sample, postUrl);
+        let state = inlinePlayback.get(host);
+        if (!samePlaybackIssue(state, issue, blur, postUrl) || !playbackTargetConnected(host, state)) {
+            retireInlinePlayback(host, 'issue-changed-or-layer-lost');
+            if (!issue) return null;
+            state = { ...issue, blur, postUrl, since: nowMs(), phase: 'waiting' };
+            inlinePlayback.set(host, state);
+        }
+        if (state.phase === 'waiting' && nowMs() - state.since >= CONFIG.fallbackDelayMs &&
+            checkInlineTarget(host, state)) {
+            try {
+                mountInlinePlayback(host, state);
+            } catch (error) {
+                releaseInlineLayer(state);
+                logInlinePlayback(state, 'failed', error?.name || 'mount-error');
+            }
+        }
+        return describeInlinePlayback(inlinePlayback.get(host));
     }
 
     function describeResourceTiming(resource) {
@@ -2090,7 +2157,7 @@
             invalidateNativeImageResolution(host, normalizedPostUrl, image);
         }
         const hasFallbackWork = fallbackTimers.has(host) || viewportFallback.has(host) ||
-            host.dataset.tmOverlayBuilt === '1' || host.dataset.tmMediaBuilt === '1';
+            customTargets.has(host) || host.dataset.tmMediaBuilt === '1';
         if (event.type === 'load' && hasFallbackWork && hasNativeResolvedMedia(host, blur)) {
             clearPendingFallback(host);
             viewportFallback.forget(host);
@@ -2098,7 +2165,8 @@
         }
         if (event.type !== 'load') {
             recordNativeImageState(host, normalizedPostUrl);
-            refreshRecoveryControl(host, blur);
+            const target = customTargets.get(host);
+            if (target?.failure) recordRecoveryState(host, target);
         }
         if (event.type === 'load') {
             const pending = nativeImageFollowups.get(host);
@@ -2119,18 +2187,18 @@
         }
     }
 
-    function canContinueFallback(host, blurContainer, overlay) {
-        // A late completion must never clear a newer attempt on the same host.
-        const target = customTargets.get(host);
-        if (target && target.layer !== overlay) return false;
-        if (!host.isConnected || !blurContainer.isConnected || overlay.parentElement !== host ||
-            !overlay.isConnected || getOverlayHost(blurContainer) !== host) return false;
-        if (target) {
-            const currentUrl = normalizePostHref(resolvePostHref(blurContainer, host));
-            if (target.blur !== blurContainer || currentUrl !== target.url) {
-                reconcileCustomLayer(host, blurContainer, currentUrl);
-                return false;
-            }
+    function canContinueFallback(host, blurContainer, target) {
+        if (!target || customTargets.get(host) !== target || target.phase !== 'loading') return false;
+        if (!host.isConnected || !blurContainer.isConnected || getOverlayHost(blurContainer) !== host ||
+            !shouldHandleReason(getReason(blurContainer))) {
+            customTargets.delete(host);
+            recordDebug('fallback-suppressed', { normalizedPostUrl: target.url, reason: 'host-detached-or-replaced' });
+            return false;
+        }
+        const currentUrl = normalizePostHref(resolvePostHref(blurContainer, host));
+        if (target.blur !== blurContainer || currentUrl !== target.url) {
+            reconcileCustomLayer(host, blurContainer, currentUrl);
+            return false;
         }
         const owner = findNativeMediaOwner(host, blurContainer);
         const nativeRevealControl = hasNativeRevealControl(host);
@@ -2139,8 +2207,6 @@
                 normalizedPostUrl: target?.url ?? null,
                 nativeResolved: Boolean(owner), nativeOwner: describeNativeOwner(owner, true), nativeRevealControl
             });
-            overlay.remove();
-            delete host.dataset.tmOverlayBuilt;
             customTargets.delete(host);
             return false;
         }
@@ -2188,14 +2254,16 @@
     function yieldToNativeMedia(host, blurContainer) {
         if (!(host instanceof Element) || !(blurContainer instanceof Element)) return false;
 
-        const hasCustomLayer = host.dataset.tmOverlayBuilt === '1' || host.dataset.tmMediaBuilt === '1' || Boolean(host.querySelector(':scope > .tm-unblur-media-layer, :scope > .tm-nsfw-overlay'));
+        const target = customTargets.get(host);
+        const hasCustomLayer = target || host.dataset.tmMediaBuilt === '1' || host.querySelector(':scope > .tm-unblur-media-layer');
         if (!hasCustomLayer) return false;
         const nativeOwner = findNativeMediaOwner(host, blurContainer);
         if (!nativeOwner) return false;
 
+        if (target?.failure) recordRecoveryState(host, target, nativeOwner);
         const handoff = {
             normalizedPostUrl: resolvePostHref(blurContainer, host),
-            hadOverlay: host.dataset.tmOverlayBuilt === '1',
+            hadOverlay: false, recoveryPhase: target?.phase ?? null,
             hadMediaLayer: host.dataset.tmMediaBuilt === '1',
             nativeOwner: describeNativeOwner(nativeOwner),
             hostHeightBefore: Math.round(host.getBoundingClientRect().height)
@@ -2219,7 +2287,8 @@
         if (!(blurContainer instanceof Element)) blockers.push('missing-blur-container');
         if (blockers.length) return blockers;
         if ((blurContainer.getAttribute('reason') || '').toLowerCase() !== 'nsfw') blockers.push('non-nsfw');
-        if (host.dataset.tmOverlayBuilt === '1') blockers.push('overlay-built');
+        const target = customTargets.get(host);
+        if (target && !target.layer) blockers.push('fallback-' + target.phase);
         if (host.dataset.tmMediaBuilt === '1') blockers.push('media-built');
         if (nativeOwner) blockers.push('native-resolved');
         if (hasNativeRevealControl(host)) blockers.push('native-reveal-control');
@@ -2838,206 +2907,121 @@
         return true;
     }
 
-    function refreshRecoveryControl(host, blurContainer) {
-        const overlay = host?.querySelector(':scope > .tm-nsfw-overlay');
-        if (overlay?.dataset.tmRecoveryFailed !== '1') return null;
-        const button = overlay.querySelector('button');
-        if (!button) return null;
-        const nativeOwner = findNativeMediaOwner(host, blurContainer);
-        const normalizedPostUrl = resolvePostHref(blurContainer, host);
-        const lastResolvedNativeImage = describeLastNativeImageResolution(host, normalizedPostUrl);
-        if (nativeOwner) {
-            recordDebug('fallback-recovery-control-suppressed', {
-                normalizedPostUrl,
-                reason: 'native-media-resolved',
-                buttonText: button.textContent,
-                nativeOwner: describeNativeOwner(nativeOwner, true),
-                ...(lastResolvedNativeImage ? { lastResolvedNativeImage } : {}),
-                hostViewport: snapshotHostViewport(host),
-                hostVisualState: snapshotElementVisualState(host),
-                blurVisualState: snapshotElementVisualState(blurContainer),
-                nativeImages: collectNativeImageDiagnostics(host, false, new Map(), true, blurContainer)
-            }, overlay);
-            yieldToNativeMedia(host, blurContainer);
-            return null;
-        }
-        const pending = findPendingNativeImage(host, blurContainer);
-        button.disabled = false;
-        button.textContent = pending ? 'Recover image' : 'Try again';
-        overlay.style.background = 'transparent';
-        overlay.style.alignItems = 'flex-end';
-        overlay.style.justifyContent = 'flex-end';
-        overlay.style.pointerEvents = 'none';
-        button.style.margin = '8px';
-        button.style.padding = '6px 10px';
-        button.style.font = '600 11px/1.2 sans-serif';
-        recordDebug('fallback-recovery-control', {
-            normalizedPostUrl, buttonText: button.textContent,
-            samePostLightbox: samePostLightbox(normalizedPostUrl),
+    function recordRecoveryState(host, target, owner = findNativeMediaOwner(host, target.blur)) {
+        const { blur, url, attempt, failure, phase, retryAt } = target;
+        const pending = owner ? null : findPendingNativeImage(host, blur);
+        const hostBox = host.getBoundingClientRect();
+        recordDebug('fallback-recovery-state', {
+            normalizedPostUrl: url, attempt, failure, phase, retryAt,
+            samePostLightbox: samePostLightbox(url),
             nativeImagePending: Boolean(pending),
-            pendingImageSrc: pending ? pending.currentSrc || pending.getAttribute('src') || null : null,
-            nativeOwner: null,
-            hostBox: (() => {
-                const box = host.getBoundingClientRect();
-                return { width: Math.round(box.width), height: Math.round(box.height) };
-            })(),
+            pendingImageSrc: pending ? pending.currentSrc || pending.getAttribute('src') : null,
+            nativeOwner: describeNativeOwner(owner, true),
+            hostBox: { width: Math.round(hostBox.width), height: Math.round(hostBox.height) },
             hostViewport: snapshotHostViewport(host),
             hostVisualState: snapshotElementVisualState(host),
-            blurVisualState: snapshotElementVisualState(blurContainer),
-            ...(lastResolvedNativeImage ? { lastResolvedNativeImage } : {}),
-            nativeImages: collectNativeImageDiagnostics(host, false, new Map(), true, blurContainer)
-        }, overlay);
-        return button.textContent;
+            blurVisualState: snapshotElementVisualState(blur),
+            lastResolvedNativeImage: describeLastNativeImageResolution(host, url),
+            nativeImages: collectNativeImageDiagnostics(host, false, new Map(), true, blur)
+        }, target);
     }
 
-    function buildOverlay(blurContainer, img, postHref) {
-        const host = getOverlayHost(blurContainer);
-        if (!host) return;
+    function retryDelayMs(failure, request) {
+        const status = request?.status;
+        if (failure === 'preload') return 3000;
+        if (failure !== 'lookup' || !request) return null;
+        if (status && status !== 408 && status !== 429 && !(status >= 500 && status < 600)) return null;
+        const after = request.retryAfter;
+        if (!after) return status === 429 ? 30000 : 3000;
+        const delay = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+        return Number.isFinite(delay) ? Math.max(3000, delay) : null;
+    }
 
-        if (!shouldBuildFallback(host, blurContainer)) {
-            clearPendingFallback(host);
-            return;
-        }
-
-        host.dataset.tmOverlayBuilt = '1';
-        forceRelative(host);
-
-        const overlay = document.createElement('div');
-        overlay.className = 'tm-nsfw-overlay';
-        overlay.style.cssText = `
-            position:absolute;
-            inset:0;
-            z-index:9999;
-            display:flex;
-            align-items:center;
-            justify-content:center;
-            pointer-events:none;
-            background:rgba(0,0,0,0.12);
-        `;
-
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = 'Loading...';
-        button.style.cssText = `
-            appearance:none;
-            border:none;
-            border-radius:999px;
-            padding:10px 16px;
-            font:600 14px/1.2 sans-serif;
-            color:#fff;
-            background:rgba(0,0,0,0.82);
-            cursor:pointer;
-            box-shadow:0 4px 14px rgba(0,0,0,0.35);
-            pointer-events:auto;
-        `;
-
-        const target = { blur: blurContainer, url: normalizePostHref(postHref), layer: overlay };
-        customTargets.set(host, target);
-        const canContinue = () => canContinueFallback(host, blurContainer, overlay);
-        const attemptBuild = async () => {
-            const attemptStartedAt = nowMs();
-            delete overlay.dataset.tmRecoveryFailed;
-            button.disabled = true;
-            button.textContent = 'Loading...';
-
-            try {
-                if (!canContinue()) return;
-
-                let built = false;
-                let builtMediaType = null;
-
-                if (postHref) {
-                    const normalizedPostUrl = normalizePostHref(postHref) || new URL(postHref, location.origin).toString();
-                    const fetchStartedAt = nowMs();
-                    const post = await fetchPostData(postHref);
-                    if (!canContinue()) return;
-                    const media = resolveMediaFromPost(post);
-                    const clickHref = normalizedPostUrl;
-                    builtMediaType = media?.type || null;
-
-                    recordDebug('resolved-media', {
-                        normalizedPostUrl,
-                        mediaType: media?.type || null,
-                        fetchElapsedMs: Math.round(nowMs() - fetchStartedAt)
-                    });
-
-                    if (media?.type === 'gallery') {
-                        const firstItem = media.items?.[0];
-                        const preloaded = firstItem ? await preloadImage(firstItem.src) : null;
-                        if (!canContinue()) return;
-                        recordDebug('gallery-preload', {
-                            normalizedPostUrl,
-                            firstItem: firstItem?.src || null,
-                            ok: Boolean(preloaded)
-                        });
-                        if (preloaded) {
-                            const layout = measureFallbackLayout(host, blurContainer, img, preloaded);
-                            built = createGalleryLayer(host, media, clickHref, img?.alt || '', layout);
-                        }
-                    } else if (media?.type === 'image') {
-                        const targetLayout = measureFallbackLayout(host, blurContainer, img, {
-                            naturalWidth: media.width, naturalHeight: media.height
-                        });
-                        const loaded = await preloadFallbackImage(media, targetLayout,
-                            canContinue, normalizedPostUrl, host);
-                        if (!canContinue()) return;
-                        if (loaded) {
-                            const layout = measureFallbackLayout(host, blurContainer, img, loaded.image);
-                            built = createSharpLayer(
-                                host,
-                                loaded.src,
-                                clickHref,
-                                img?.alt || '',
-                                layout
-                            );
-                        }
-                    } else if (media?.type === 'video') {
-                        const playableSrc = await resolvePlayableVideoSource({ ...media, debugPostUrl: normalizedPostUrl }, canContinue);
-                        if (!canContinue()) return;
-                        if (playableSrc) {
-                            const layout = measureFallbackLayout(host, blurContainer, img, null);
-                            built = createVideoLayer(host, { ...media, src: playableSrc }, clickHref, layout);
-                        }
-                    }
-                } else {
-                    recordDebug('missing-post-href', {
-                        currentUrl: location.href
-                    });
-                }
-
-                if (built) {
-                    target.layer = host.querySelector(':scope > .tm-unblur-media-layer');
-                    recordDebug('fallback-build-success', {
-                        normalizedPostUrl: normalizePostHref(postHref) || postHref || null,
-                        mediaType: builtMediaType,
-                        elapsedMs: Math.round(nowMs() - attemptStartedAt)
-                    });
-                    overlay.remove();
-                    delete host.dataset.tmOverlayBuilt;
-                } else {
-                    overlay.dataset.tmRecoveryFailed = '1';
-                    recordDebug('fallback-build-failed', {
-                        normalizedPostUrl: normalizePostHref(postHref) || postHref || null,
-                        buttonText: refreshRecoveryControl(host, blurContainer)
-                    });
-                }
-            } catch (err) {
-                recordDebug('fallback-build-error', { normalizedPostUrl: target.url, error: err?.message || String(err) });
-                if (!canContinue()) return;
-                overlay.dataset.tmRecoveryFailed = '1';
-                refreshRecoveryControl(host, blurContainer);
-            }
-        };
-
-        button.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            attemptBuild();
+    function failFallback(host, target, failure, request) {
+        const delay = target.attempt === 1 ? retryDelayMs(failure, request) : null;
+        target.failure = failure;
+        target.phase = delay == null ? 'stopped' : 'retry-wait';
+        target.retryAt = delay == null ? null : nowMs() + delay;
+        recordDebug('fallback-build-failed', {
+            normalizedPostUrl: target.url, failure, attempt: target.attempt,
+            status: request?.status ?? null, retryDelayMs: delay
         });
+        recordRecoveryState(host, target);
+    }
 
-        overlay.appendChild(button);
-        host.appendChild(overlay);
-        attemptBuild();
+    function buildFallback(blur, image, postHref) {
+        const host = getOverlayHost(blur);
+        if (!host || !shouldBuildFallback(host, blur)) return;
+        const target = { blur, url: normalizePostHref(postHref), layer: null, attempt: 0 };
+        customTargets.set(host, target);
+        return attemptFallback(host, target, image);
+    }
+
+    async function attemptFallback(host, target, img) {
+        const { blur: blurContainer, url: normalizedPostUrl } = target;
+        target.phase = 'loading';
+        target.failure = null;
+        target.attempt++;
+        const attemptStartedAt = nowMs();
+        const canContinue = () => canContinueFallback(host, blurContainer, target);
+        try {
+            if (!canContinue()) return;
+            if (!normalizedPostUrl) {
+                recordDebug('missing-post-href', { currentUrl: location.href });
+                failFallback(host, target, 'missing-href');
+                return;
+            }
+            const lookup = {};
+            const post = await fetchPostData(normalizedPostUrl, lookup);
+            if (!canContinue()) return;
+            const media = resolveMediaFromPost(post);
+            recordDebug('resolved-media', {
+                normalizedPostUrl, mediaType: media?.type || null, attempt: target.attempt,
+                fetchElapsedMs: Math.round(nowMs() - attemptStartedAt)
+            });
+            if (!media) {
+                failFallback(host, target, post ? 'no-media' : 'lookup', lookup.request);
+                return;
+            }
+            const built = await installFallbackMedia(host, blurContainer, img, media, normalizedPostUrl, canContinue);
+            if (customTargets.get(host) !== target) return;
+            if (!built) {
+                if (canContinue()) failFallback(host, target, 'preload');
+                return;
+            }
+            target.phase = 'built';
+            target.layer = host.querySelector(':scope > .tm-unblur-media-layer');
+            recordDebug('fallback-build-success', {
+                normalizedPostUrl, mediaType: media.type, attempt: target.attempt,
+                elapsedMs: Math.round(nowMs() - attemptStartedAt)
+            });
+        } catch (err) {
+            recordDebug('fallback-build-error', { normalizedPostUrl, error: err?.message || String(err) });
+            if (customTargets.get(host) === target) failFallback(host, target, 'build-error');
+        }
+    }
+
+    async function installFallbackMedia(host, blur, img, media, url, canContinue) {
+        const alt = img?.alt || '';
+        if (media.type === 'gallery') {
+            const src = media.items?.[0]?.src;
+            const preloaded = src ? await preloadImage(src) : null;
+            if (!canContinue()) return false;
+            recordDebug('gallery-preload', { normalizedPostUrl: url, firstItem: src || null, ok: Boolean(preloaded) });
+            return preloaded && createGalleryLayer(host, media, url, alt, measureFallbackLayout(host, blur, img, preloaded));
+        }
+        if (media.type === 'image') {
+            const size = measureFallbackLayout(host, blur, img, { naturalWidth: media.width, naturalHeight: media.height });
+            const loaded = await preloadFallbackImage(media, size, canContinue, url, host);
+            if (!loaded || !canContinue()) return false;
+            return createSharpLayer(host, loaded.src, url, alt, measureFallbackLayout(host, blur, img, loaded.image));
+        }
+        if (media.type === 'video') {
+            const src = await resolvePlayableVideoSource({ ...media, debugPostUrl: url }, canContinue);
+            if (!src || !canContinue()) return false;
+            return createVideoLayer(host, { ...media, src }, url, measureFallbackLayout(host, blur, img, null));
+        }
+        return false;
     }
 
     function scheduleFallbackBuild(el, img, postHref) {
@@ -3052,16 +3036,15 @@
 
         const normalizedPostUrl = normalizePostHref(postHref) || postHref || null;
         reconcileCustomLayer(host, el, normalizedPostUrl);
-        if (host.dataset.tmOverlayBuilt === '1') refreshRecoveryControl(host, el);
         recordNativeImageState(host, normalizedPostUrl);
         const nativeOwner = findNativeMediaOwner(host, el);
         const initialBlockers = collectFallbackBlockers(host, el, nativeOwner);
         if (nativeOwner?.reason === 'revealed-embed-present' && shouldSampleEmbed(host, normalizedPostUrl)) {
             const sample = inspectNativeEmbed(host, el, nativeOwner);
-            const action = refreshPlaybackAction(host, el, normalizedPostUrl, sample);
-            recordDebug('native-embed-state', { normalizedPostUrl, ...sample, action }, host);
+            const recovery = refreshInlinePlayback(host, el, normalizedPostUrl, sample);
+            recordDebug('native-embed-state', { normalizedPostUrl, ...sample, recovery }, host);
         } else {
-            clearPlaybackAction(host);
+            retireInlinePlayback(host, 'native-owner-or-viewport-changed');
         }
         const externalImage = nativeOwner?.node.matches('img') && !host.contains(nativeOwner.node);
         const nativeState = describeNativeOwner(nativeOwner, externalImage);
@@ -3081,6 +3064,14 @@
         }
 
         if (initialBlockers.length) {
+            const target = customTargets.get(host);
+            if (target?.failure && !nativeOwner) {
+                recordRecoveryState(host, target);
+                if (target.phase === 'retry-wait' && nowMs() >= target.retryAt &&
+                    initialBlockers.length === 1 && document.visibilityState === 'visible' && viewportFallback.near(host)) {
+                    attemptFallback(host, target, el.querySelector('img') || img);
+                }
+            }
             clearPendingFallback(host);
             viewportFallback.forget(host);
             yieldToNativeMedia(host, el);
@@ -3134,7 +3125,7 @@
                 return;
             }
             fallbackTimers.delete(host);
-            buildOverlay(el, el.querySelector('img') || img, postHref);
+            buildFallback(el, el.querySelector('img') || img, postHref);
         }), CONFIG.fallbackDelayMs);
 
         fallbackTimers.set(host, pending);
@@ -3244,6 +3235,9 @@
             performanceDiagnostics.sampleTimer();
             viewportFallback.prune();
             nativeImagePreloader.prune();
+            for (const [host, state] of inlinePlayback) {
+                if (!playbackTargetConnected(host, state)) retireInlinePlayback(host, 'detached');
+            }
             ensureLogControl();
             ensureBackdropStyle();
             scan(document, 'integrity');

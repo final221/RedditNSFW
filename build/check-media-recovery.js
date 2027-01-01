@@ -13,8 +13,8 @@ globalThis.subject = { fetchPostData, buildRankedVideoSources, hasNativeResolved
     extractImageMediaFromPost, selectDisplayImageSource, preloadFallbackImage, measureFallbackLayout, viewportFallback,
     findPendingNativeImage, findNativeMediaOwner, collectFallbackBlockers, describeLastNativeImageResolution,
     handleNativeImageEvent,
-    fallbackTimers, createNativeImagePreloader, CONFIG };
-buildOverlay = (...args) => globalThis.buildAttempts.push(args);
+    customTargets, fallbackTimers, createNativeImagePreloader, CONFIG };
+buildFallback = (...args) => globalThis.buildAttempts.push(args);
 })();`;
 class Element {
     constructor(tag = 'div') {
@@ -228,10 +228,11 @@ function checkNativeResolutionDoesNotDelayFallback() {
         'there is no extra native-resolution grace setting');
     assert.ok(!subject.collectFallbackBlockers(host, blur, null).includes('native-image-recently-resolved'),
         'a detached prior image does not create a time-based fallback blocker');
-    const inFlightOverlay = new Element(); inFlightOverlay.parentElement = host;
-    host.children = [blur, inFlightOverlay];
-    assert.equal(subject.canContinueFallback(host, blur, inFlightOverlay), true,
+    const attempt = { blur, url: context.location.href, phase: 'loading' };
+    subject.customTargets.set(host, attempt);
+    assert.equal(subject.canContinueFallback(host, blur, attempt), true,
         'a detached prior image does not cancel fallback work already in progress');
+    subject.customTargets.delete(host);
     const entryStart = subject.getSharedLogReporter().entries.length;
     const attemptCount = context.buildAttempts.length;
     subject.scheduleFallbackBuild(blur, image, context.location.href);
@@ -483,21 +484,24 @@ async function run() {
     host.children = [];
     const blur = new Element();
     blur.parentElement = host;
-    const overlay = new Element();
-    overlay.parentElement = host;
-    assert.equal(subject.canContinueFallback(host, blur, overlay), true);
-    // Model a native player arriving while JSON or an image preload is pending.
+    blur.attrs.reason = 'nsfw';
+    context.location.href = 'https://www.reddit.com/r/test/comments/abc/';
+    context.location.pathname = '/r/test/comments/abc/';
+    const attempt = { blur, url: context.location.href, phase: 'loading' };
+    subject.customTargets.set(host, attempt);
+    assert.equal(subject.canContinueFallback(host, blur, attempt), true);
     host.children = [new Element('video')];
-    assert.equal(subject.canContinueFallback(host, blur, overlay), false);
-    assert.equal(overlay.parentElement, null, 'stale loading overlay is removed');
+    assert.equal(subject.canContinueFallback(host, blur, attempt), false);
+    assert.ok(!subject.customTargets.has(host), 'native player releases the attempt');
     host.children = [];
-    assert.equal(subject.canContinueFallback(host, blur, overlay), false, 'removed attempt cannot restart');
-    overlay.parentElement = host;
+    assert.equal(subject.canContinueFallback(host, blur, attempt), false, 'retired attempt cannot restart');
+    subject.customTargets.set(host, attempt);
     host.isConnected = false;
-    assert.equal(subject.canContinueFallback(host, blur, overlay), false, 'navigation invalidates attempt');
+    assert.equal(subject.canContinueFallback(host, blur, attempt), false, 'navigation invalidates attempt');
     host.isConnected = true;
+    subject.customTargets.set(host, attempt);
     blur.parentElement = new Element();
-    assert.equal(subject.canContinueFallback(host, blur, overlay), false, 'host replacement invalidates attempt');
+    assert.equal(subject.canContinueFallback(host, blur, attempt), false, 'host replacement invalidates attempt');
 
     const timeout = subject.preloadImage('https://example.test/stalled.jpg');
     [...timers.values()].forEach(fn => fn());

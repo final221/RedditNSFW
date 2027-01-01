@@ -12,8 +12,8 @@ globalThis.subject = { sharedLog, createLogControl, ensureLogControl, recordDebu
     findNativeMediaOwner, describeNativeOwner, describeLastNativeImageResolution, collectMediaDiagnostics,
     scheduleFallbackBuild, hasNativeResolvedMedia,
     attachImageRenderDebug, yieldToNativeMedia, observeNativeImageHandoff, snapshotHostViewport, performanceDiagnostics,
-    handleNativeImageEvent, recordNativeImageState, collectNativeImageDiagnostics, refreshRecoveryControl, compactLogUrls,
-    createResourceTimingDiagnostics, resourceTimingDiagnostics, compactSnapshotImageRows, buildOverlay };
+    handleNativeImageEvent, recordNativeImageState, collectNativeImageDiagnostics, customTargets, retryDelayMs, compactLogUrls,
+    createResourceTimingDiagnostics, resourceTimingDiagnostics, compactSnapshotImageRows, buildFallback };
 })();`;
 const timers = new Map();
 const downloads = [];
@@ -39,6 +39,7 @@ class Element {
     addEventListener(event, listener) { this.listeners.set(event, listener); }
     getAttribute(key) { return this.attrs[key] || null; }
     hasAttribute(key) { return Object.hasOwn(this.attrs, key); }
+    setAttribute(key, value) { this.attrs[key] = String(value); }
     matches(selector) { return selector.split(',').some(part => part.trim() === this.tagName.toLowerCase() ||
         (part.trim().startsWith(':scope > .') && this.className === part.trim().slice(':scope > .'.length)) ||
         (part.trim() === 'shreddit-blurred-container[reason="nsfw"]' && this.tagName === 'SHREDDIT-BLURRED-CONTAINER' && this.attrs.reason === 'nsfw')); }
@@ -454,11 +455,11 @@ async function run() {
     checkSnapshotImageRows();
     checkNativeLoading(reporter);
     context.location.href = context.location.origin + context.location.pathname;
-    await checkRecoveryControls(reporter);
+    await checkSilentRecovery(reporter);
     await checkRecoveryTargets(reporter);
     checkExternalOwnership(reporter);
     checkEmbedDiagnostics(reporter);
-    await checkPlaybackActions(reporter);
+    await checkInlinePlayback(reporter);
     checkBackdropSharing();
     checkPerformanceDiagnostics(reporter);
     checkResourceTiming(reporter);
@@ -476,7 +477,7 @@ async function run() {
     assert.equal(expanded.split('test: uncapped-event').length - 1, 5000, 'all exported events retain their timestamps');
     assert.ok(expanded.includes('{"i":0}') && expanded.includes('{"i":4999}'));
     assert.ok(!reporter.format().includes('events discarded'));
-    console.log('[check-log-controls] Passed click-only embed and GIF recovery, backdrop source sharing, card reuse, missing overlays, lightboxes, moved images, nested player diagnostics, truthful recovery controls/manual retry, copy/download controls, complete-session retention, shared repeat payloads, lossless report references, coalesced native callbacks, complete observed request timing, compact event details, scan timing, foreground timer/frame gaps, native load handoff/sizing, native-player diagnostics, complete snapshots, and URL redaction checks.');
+    console.log('[check-log-controls] Passed automatic inline embed and GIF recovery, backdrop source sharing, card reuse, media retirement, lightboxes, moved images, nested player diagnostics, bounded silent retry and native handoff, copy/download controls, complete-session retention, shared repeat payloads, lossless report references, coalesced native callbacks, complete observed request timing, compact event details, scan timing, foreground timer/frame gaps, native load handoff/sizing, native-player diagnostics, complete snapshots, and URL redaction checks.');
 }
 
 function restoreReferences(report) {
@@ -497,7 +498,7 @@ function restoreReferences(report) {
     return restored;
 }
 
-async function checkRecoveryControls(reporter) {
+async function checkSilentRecovery(reporter) {
     const host = new Element(); host.isConnected = true;
     const blur = new Element('shreddit-blurred-container'); blur.attrs.reason = 'nsfw';
     const image = new Element('img'); image.attrs.src = 'https://preview.redd.it/pending-native.jpg?s=signed';
@@ -507,18 +508,14 @@ async function checkRecoveryControls(reporter) {
     host.appendChild(blur); host.appendChild(image);
     let requests = 0;
     context.fetch = async () => { requests++; return { ok: false, status: 403, headers: { get: () => null } }; };
-    subject.buildOverlay(blur, image, context.location.href);
+    subject.buildFallback(blur, image, context.location.href);
     await new Promise(resolve => setImmediate(resolve));
-    const overlay = host.querySelector(':scope > .tm-nsfw-overlay');
-    assert.ok(overlay, 'failed recovery keeps an actionable control');
-    const button = overlay.querySelector('button');
-    assert.equal(button.textContent, 'Recover image', 'unfinished native loading is not reported as a failed picture');
-    assert.equal(button.disabled, false);
-    assert.equal(overlay.style.pointerEvents, 'none', 'failure controls do not intercept the whole picture');
-    assert.equal(overlay.style.background, 'transparent');
+    assert.equal(host.querySelector(':scope > .tm-nsfw-overlay'), null);
+    assert.equal(host.querySelector('button'), null);
+    assert.equal(subject.customTargets.get(host).phase, 'stopped', 'do not retry a 403');
     assert.ok(reporter.entries.some(e => e.event === 'fetch-post-data-failed' && e.details.includes('403')),
         'the recovery failure remains in the complete log');
-    const recoveryState = JSON.parse(reporter.entries.filter(e => e.event === 'fallback-recovery-control').at(-1).details);
+    const recoveryState = JSON.parse(reporter.entries.filter(e => e.event === 'fallback-recovery-state').at(-1).details);
     assert.equal(recoveryState.nativeOwner, null, 'recovery logging records why no native image owner was accepted');
     assert.ok(recoveryState.nativeImages.images[0].renderState, JSON.stringify(recoveryState));
     assert.equal(recoveryState.nativeImages.images[0].renderState.candidate, true);
@@ -532,19 +529,16 @@ async function checkRecoveryControls(reporter) {
         'recovery logging records visual styles on Reddit\'s blur wrapper');
     image.complete = true;
     subject.handleNativeImageEvent({ type: 'error', target: image });
-    assert.equal(button.textContent, 'Try again', 'actual native failure exposes retry immediately');
-    await button.emit('click', { preventDefault() {}, stopPropagation() {} });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(requests, 2, 'manual recovery remains available and retries failed metadata');
+    assert.equal(recoveryState.nativeImagePending, true);
+    const latest = () => JSON.parse(reporter.entries.filter(e => e.event === 'fallback-recovery-state').at(-1).details);
+    assert.equal(latest().nativeImagePending, false, 'native failure is tracked silently');
+    subject.scheduleFallbackBuild(blur, image, context.location.href);
+    assert.equal(requests, 1, 'scans never repeat rejected requests');
     image.naturalWidth = 750; image.naturalHeight = 900;
-    subject.refreshRecoveryControl(host, blur);
-    assert.equal(host.querySelector(':scope > .tm-nsfw-overlay'), null,
-        'a recovered native picture removes an existing failed-recovery control during refresh');
-    assert.equal(host.dataset.tmOverlayBuilt, undefined);
-    assert.ok(reporter.entries.some(e => e.event === 'fallback-recovery-control-suppressed' &&
-        e.details.includes('visible-loaded-image')),
-    'the control suppression records the native owner that made it obsolete');
-    const suppressedState = JSON.parse(reporter.entries.filter(e => e.event === 'fallback-recovery-control-suppressed').at(-1).details);
+    subject.scheduleFallbackBuild(blur, image, context.location.href);
+    assert.ok(!subject.customTargets.has(host));
+    const suppressedState = latest();
+    assert.equal(suppressedState.nativeOwner.reason, 'visible-loaded-image');
     assert.equal(suppressedState.hostVisualState.backgroundImage, 'none');
     assert.equal(suppressedState.blurVisualState.tag, 'shreddit-blurred-container');
     assert.equal(suppressedState.lastResolvedNativeImage.imageConnected, true);
@@ -565,15 +559,10 @@ async function checkRecoveryControls(reporter) {
     recentHost.appendChild(recentBlur); recentHost.appendChild(recentImage);
     assert.equal(subject.findNativeMediaOwner(recentHost, recentBlur)?.reason, 'visible-loaded-image');
     recentImage.remove();
-    const recentOverlay = new Element('div'); recentOverlay.className = 'tm-nsfw-overlay';
-    recentOverlay.dataset.tmRecoveryFailed = '1';
-    recentOverlay.appendChild(new Element('button'));
-    recentHost.appendChild(recentOverlay); recentHost.dataset.tmOverlayBuilt = '1';
-    subject.refreshRecoveryControl(recentHost, recentBlur);
-    assert.equal(recentHost.querySelector(':scope > .tm-nsfw-overlay'), recentOverlay,
-        'a detached prior image does not suppress recovery through a time-based grace');
+    await subject.buildFallback(recentBlur, recentImage, context.location.href);
+    assert.equal(recentHost.querySelector('button'), null);
     const detachedState = JSON.parse(reporter.entries.filter(entry =>
-        entry.event === 'fallback-recovery-control').at(-1).details);
+        entry.event === 'fallback-recovery-state').at(-1).details);
     assert.equal(detachedState.lastResolvedNativeImage.src, 'https://preview.redd.it/recently-resolved.jpg');
     assert.equal(detachedState.lastResolvedNativeImage.imageConnected, false,
         'failed-recovery diagnostics retain whether Reddit detached the last usable image');
@@ -599,40 +588,74 @@ async function checkRecoveryTargets(reporter) {
     const { host, blur } = mediaCard();
     const href = context.location.href;
     const flush = () => new Promise(resolve => setImmediate(resolve));
-    const overlay = () => host.querySelector(':scope > .tm-nsfw-overlay');
+    const active = () => subject.customTargets.get(host);
+
     let complete;
     context.fetch = () => new Promise(resolve => { complete = resolve; });
-    subject.buildOverlay(blur, null, href);
-    assert.ok(overlay());
+    subject.buildFallback(blur, null, href);
+    assert.equal(active().phase, 'loading');
+    assert.equal(host.querySelector('button'), null);
     const previousPath = context.location.pathname;
     context.location.pathname = '/r/test/comments/other/';
     context.location.href = context.location.origin + context.location.pathname;
     complete({ ok: true, json: async () => [{ data: { children: [{ data: { url: 'https://i.redd.it/old.jpg' } }] } }] });
     await flush();
-    assert.equal(overlay(), null, 'old metadata cannot populate a reused card');
+    assert.equal(active(), undefined, 'old metadata cannot populate a reused card');
     assert.equal(host.dataset.tmOverlayBuilt, undefined);
     assert.equal(reporter.entries.at(-1).event, 'fallback-target-changed');
 
-    subject.buildOverlay(blur, null, context.location.href);
-    const stale = overlay();
-    stale.remove();
-    subject.scheduleFallbackBuild(blur, null, context.location.href);
-    assert.equal(host.dataset.tmOverlayBuilt, undefined, 'a lost loading overlay releases recovery');
-    assert.ok(reporter.entries.some(e => e.event === 'fallback-layer-lost' && e.details.includes('overlay')));
+    subject.buildFallback(blur, null, context.location.href);
+    const stale = active();
     context.location.pathname = '/r/test/comments/third/';
     context.location.href = context.location.origin + context.location.pathname;
-    context.fetch = async () => ({ ok: false, status: 403 });
-    subject.buildOverlay(blur, null, context.location.href);
-    await flush();
-    const retry = overlay();
-    assert.equal(retry.querySelector('button').textContent, 'Try again');
-    complete({ ok: false, status: 403 });
-    await flush();
-    assert.equal(overlay(), retry, 'late completion leaves the newer overlay alone');
-    retry.querySelector('button').remove();
     subject.scheduleFallbackBuild(blur, null, context.location.href);
-    assert.equal(host.dataset.tmOverlayBuilt, undefined, 'a lost retry control releases recovery');
-    assert.equal(overlay(), null, 'the empty overlay shell is removed');
+    assert.equal(active(), undefined, 'card reuse releases the old attempt');
+    context.fetch = async () => ({ ok: false, status: 403 });
+    await subject.buildFallback(blur, null, context.location.href);
+    const retry = active();
+    assert.notEqual(retry, stale);
+    complete({ ok: false, status: 503 });
+    await flush();
+    assert.equal(active(), retry, 'late completion leaves the newer attempt alone');
+    assert.equal(retry.phase, 'stopped');
+
+    // Integrity scans recheck native ownership, viewport and Retry-After before one retry.
+    const before = clockMs;
+    const card = mediaCard();
+    const rescan = () => subject.scheduleFallbackBuild(card.blur, null, context.location.href);
+    let requests = 0;
+    context.fetch = async () => {
+        requests++;
+        return {ok:false, status:503, headers:{get: name => name === 'retry-after' ? '6' : null}};
+    };
+    await subject.buildFallback(card.blur, null, context.location.href);
+    assert.equal(subject.retryDelayMs('lookup', {status:429}), 30000);
+    assert.equal(subject.retryDelayMs('lookup', {}), 3000);
+    assert.equal(subject.retryDelayMs('lookup', {status:404}), null);
+    assert.equal(subject.retryDelayMs('preload'), 3000);
+    clockMs += 5999; rescan();
+    assert.equal(requests, 1);
+    clockMs++;
+    document.visibilityState = 'hidden';
+    rescan();
+    document.visibilityState = 'visible';
+    card.host.box.top = 4000; rescan();
+    assert.equal(requests, 1);
+    card.host.box.top = 40;
+    rescan(); rescan();
+    await flush();
+    clockMs += 60000; rescan();
+    assert.equal(requests, 2, 'at most one silent retry, even after repeated scans');
+    assert.equal(card.host.querySelector('button'), null);
+    const recovered = mediaCard();
+    await subject.buildFallback(recovered.blur, null, context.location.href);
+    const player = new Element('video');
+    recovered.host.appendChild(player);
+    clockMs += 6001;
+    subject.scheduleFallbackBuild(recovered.blur, null, context.location.href);
+    assert.equal(requests, 3, 'native arrival prevents a due retry');
+    assert.ok(!subject.customTargets.has(recovered.host));
+    clockMs = before;
     context.location.href = href;
     context.location.pathname = previousPath;
     delete context.fetch;
@@ -753,7 +776,7 @@ function checkEmbedDiagnostics(reporter) {
     assert.equal(host.dataset.tmOverlayBuilt, undefined);
 }
 
-async function checkPlaybackActions(reporter) {
+async function checkInlinePlayback(reporter) {
     const savedClock = clockMs;
     const { host, blur } = mediaCard();
     const embed = new Element('shreddit-embed');
@@ -770,31 +793,44 @@ async function checkPlaybackActions(reporter) {
     embed.attrs['embed-html'] = '<iframe src="' + frameUrl + '"></iframe>';
     const opened = [];
     context.window.open = (...args) => opened.push(args);
-    const action = () => host.querySelector(':scope > .tm-playback-action');
+    const layer = () => host.querySelector(':scope > .tm-inline-playback');
     const scan = ms => {
         clockMs += ms;
         subject.scheduleFallbackBuild(blur, null, context.location.href);
-        return action();
+        assert.equal(host.querySelector('button'), null, 'no scripted playback button');
+        return layer()?.shadowRoot.children[0] ?? null;
     };
-    const click = button => button.emit('click', { stopPropagation() {}, preventDefault() {} });
     document.visibilityState = 'hidden';
     assert.equal(scan(1500), null);
     document.visibilityState = 'visible';
     assert.equal(scan(1500), null, 'background startup cannot count as visible failure');
     assert.equal(scan(1199), null);
-    const link = scan(301);
-    assert.equal(link.textContent, 'Open RedGIFs');
-    assert.equal(scan(100), link, 'the same failure keeps one small action');
-    assert.equal(opened.length, 0, 'no automatic external navigation');
-    await click(link);
-    assert.deepEqual(opened[0], [frameUrl, '_blank', 'noopener,noreferrer']);
-    const frame = new Element('iframe');
-    shadow.appendChild(frame);
-    await click(link);
-    assert.equal(opened.length, 1, 'a late frame invalidates even a click before the next scan');
-    assert.equal(action(), null);
-    assert.equal(scan(1500), null);
-    frame.remove();
+    const frame = scan(301);
+    assert.equal(frame.tagName, 'IFRAME');
+    assert.equal(frame.src, frameUrl);
+    assert.equal(frame.referrerPolicy, 'no-referrer');
+    assert.ok(!frame.getAttribute('sandbox').includes('allow-popups'));
+    assert.equal(shadow.children.length, 0, 'Reddit owns its own shadow tree');
+    assert.equal(scan(100), frame, 'our own iframe does not cancel or duplicate recovery');
+    await frame.emit('load');
+    assert.equal(layer().style.visibility, 'visible');
+    assert.equal(scan(1500), frame);
+    const snapshot = subject.collectMediaDiagnostics([blur]).posts[0];
+    assert.equal(snapshot.embed.surfaces.some(s => s.tag === 'iframe'), false);
+    assert.equal(snapshot.inlinePlayback.phase, 'frame-load');
+    const nativeFrame = new Element('iframe');
+    shadow.appendChild(nativeFrame);
+    assert.equal(scan(1500), null, 'native frame takes over');
+    assert.equal(nativeFrame.isConnected, true);
+    await frame.emit('load');
+    assert.equal(layer(), null, 'late load cannot resurrect retired recovery');
+    nativeFrame.remove();
+    scan(1500);
+    const pending = scan(1500);
+    shadow.appendChild(nativeFrame);
+    await pending.emit('load');
+    assert.equal(layer(), null, 'native arrival before completion prevents display');
+    nativeFrame.remove();
     for (const bad of ['https://www.redgifs.com.other.test/ifr/id', 'javascript:alert(1)', 'https://www.redgifs.com/ifr/id/extra']) {
         embed.attrs['embed-html'] = '<iframe src="' + bad + '"></iframe>';
         scan(1500);
@@ -816,17 +852,36 @@ async function checkPlaybackActions(reporter) {
     loader.attachShadow().appendChild(video);
     assert.equal(scan(1500), null);
     const gif = scan(1500);
-    assert.equal(gif.textContent, 'Try original GIF');
-    await click(gif);
-    assert.equal(opened[1][0], 'https://i.redd.it/example.gif');
+    assert.equal(gif.tagName, 'IMG');
+    assert.equal(gif.src, 'https://i.redd.it/example.gif');
+    assert.equal(layer().style.visibility, 'hidden');
+    Object.assign(gif, { naturalWidth: 480, naturalHeight: 640 });
+    await gif.emit('load');
+    assert.equal(layer().style.visibility, 'visible');
+    assert.equal(scan(1500), gif, 'the same GIF is not requested twice');
     video.error = null;
     assert.equal(scan(1500), null, 'a paused or loading video stays native');
     video.error = { code: 4 };
     scan(1500);
     const stale = scan(1500);
     video.attrs.src = 'https://preview.redd.it/other.gif?format=mp4';
-    await click(stale);
-    assert.equal(opened.length, 2, 'replaced sources invalidate the click');
+    await stale.emit('load');
+    assert.equal(layer(), null, 'replaced sources invalidate the completion');
+    scan(1500);
+    const broken = scan(1500);
+    await broken.emit('error');
+    assert.equal(scan(1500), null);
+    assert.equal(scan(1500), null, 'a failed original does not create a request loop');
+    video.attrs.src = 'https://preview.redd.it/timeout.gif?format=mp4';
+    const oldTimers = new Set(timers.keys());
+    scan(1500);
+    const stalled = scan(1500);
+    const added = [...timers].filter(([id]) => !oldTimers.has(id));
+    assert.equal(added.length, 1);
+    added[0][1]();
+    assert.equal(layer(), null, 'timeout removes the substitute');
+    await stalled.emit('load');
+    assert.equal(scan(1500), null, 'late load cannot revive a timed out attempt');
     video.getVideoPlaybackQuality = () => ({totalVideoFrames: 12, droppedVideoFrames: 0});
     scan(1500);
     assert.equal(scan(1500), null, 'a player with frames is left alone');
@@ -835,7 +890,9 @@ async function checkPlaybackActions(reporter) {
     scan(1500);
     assert.equal(scan(1500), null, 'never derive a recovery URL from a blurred source');
     assert.equal(host.dataset.tmOverlayBuilt, undefined);
-    assert.ok(reporter.entries.some(e => e.event === 'playback-action-open'));
+    assert.equal(opened.length, 0, 'neither recovery opens a tab');
+    assert.ok(reporter.entries.some(e => e.event === 'inline-playback' && e.details.includes('image-load')));
+    assert.ok(reporter.entries.some(e => e.event === 'inline-playback' && e.details.includes('error')));
     delete context.window.open;
     clockMs = savedClock;
 }
@@ -873,19 +930,19 @@ function checkBackdropSharing() {
 
 function checkNativeLoading(reporter) {
     const host = new Element(); host.isConnected = true;
-    host.dataset.tmOverlayBuilt = '1';
-    const overlay = new Element(); overlay.remove = () => { host.children = host.children.filter(child => child !== overlay); };
+    const overlay = new Element();
+    subject.customTargets.set(host, { phase: 'loading' });
     const blur = new Element('shreddit-blurred-container'); blur.attrs.reason = 'nsfw';
     const image = new Element('img');
     image.attrs.src = 'https://preview.redd.it/native.jpg?width=1080&auto=webp&s=signed';
     image.box = { width: 700, height: 900 };
     image.closest = selector => selector === '[slot="post-media-container"]' ? host : null;
-    host.appendChild(blur); host.appendChild(image); host.appendChild(overlay);
+    host.appendChild(blur); host.appendChild(image);
     const queryAll = host.querySelectorAll.bind(host);
     let nativeImageReads = 0;
     host.querySelectorAll = selector => {
         if (selector === 'img') nativeImageReads++;
-        return selector.startsWith(':scope > .tm-nsfw-overlay') ? [overlay] : queryAll(selector);
+        return queryAll(selector);
     };
     subject.recordNativeImageState(host, context.location.href);
     const before = reporter.entries.filter(entry => entry.event === 'native-image-state').length;
@@ -894,8 +951,7 @@ function checkNativeLoading(reporter) {
         'unchanged native image/layout observations retain timestamps');
     Object.assign(image, { complete: true, naturalWidth: 750, naturalHeight: 1105 });
     subject.handleNativeImageEvent({ type: 'load', target: image });
-    assert.equal(host.dataset.tmOverlayBuilt, undefined, 'native load removes the obsolete retry overlay immediately');
-    assert.ok(!host.children.includes(overlay));
+    assert.ok(!subject.customTargets.has(host), 'native load cancels silent recovery immediately');
     const loaded = reporter.entries.filter(entry => entry.event === 'native-image-load').at(-1);
     assert.ok(loaded.details.includes('native.jpg'));
     const timerCount = timers.size;
