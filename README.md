@@ -1,6 +1,6 @@
 # RedditNSFW
 
-Current: **1.12.0**
+Current: **1.12.1**
 
 [Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 

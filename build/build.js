@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { execSync, spawnSync } = require('child_process');
+const { execSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const PACKAGE_JSON_PATH = path.join(ROOT, 'package.json');
@@ -13,7 +13,6 @@ const BUILD_CONFIG = {
     changelogPath: path.join(ROOT, 'docs', 'CHANGELOG.md'),
     readmePath: path.join(ROOT, 'README.md'),
     readmeVersionPattern: /Current:\s+\*\*\d+\.\d+\.\d+\*\*/g,
-    artifactScript: 'build:artifacts',
     changelogCommitLimit: 10
 };
 
@@ -30,7 +29,6 @@ const writeJson = (targetPath, value) => {
 };
 
 const packageJson = fs.existsSync(PACKAGE_JSON_PATH) ? readJson(PACKAGE_JSON_PATH) : null;
-const packageScripts = packageJson && packageJson.scripts ? packageJson.scripts : {};
 
 const normalizeBump = (value) => {
     if (!value) return null;
@@ -152,22 +150,6 @@ const updateChangelog = (previousVersion, nextVersion) => {
     fs.writeFileSync(BUILD_CONFIG.changelogPath, updated);
 };
 
-const runScript = (scriptName) => {
-    if (!packageScripts[scriptName]) {
-        console.log(`[build] No ${scriptName} script configured; skipping.`);
-        return;
-    }
-
-    const isWin = process.platform === 'win32';
-    const npmCmd = isWin ? 'npm.cmd' : 'npm';
-    const cmd = isWin ? 'cmd.exe' : npmCmd;
-    const args = isWin ? ['/c', npmCmd, 'run', scriptName] : ['run', scriptName];
-    const result = spawnSync(cmd, args, { cwd: ROOT, stdio: 'inherit' });
-    if (result.status !== 0) {
-        process.exit(result.status || 1);
-    }
-};
-
 const args = process.argv.slice(2);
 let bumpType = 'patch';
 if (args.includes('--major')) {
@@ -197,5 +179,3 @@ if (bumpType === 'none') {
     updateChangelog(currentVersion, nextVersion);
     console.log(`[build] Version: ${currentVersion} -> ${nextVersion} (${bumpType})`);
 }
-
-runScript(BUILD_CONFIG.artifactScript);
