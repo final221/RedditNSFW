@@ -1,38 +1,71 @@
 # Tuning
 
-The standalone Auto Unblur script has been removed. These settings apply to the maintained Image Recreation script.
+Change the `CONFIG` object near the top of [Image Recreation](../src/userscripts/reddit-image-recreation.user.js) in Tampermonkey. Save and reload the tab. **Copy log** includes the active settings. Keep a baseline report, change one setting and repeat the same browsing action. Compare readiness as posts enter view, card size and playback.
 
 ## Image Recreation script knobs
-- `mediaCache`: shares in-flight and successful per-post JSON lookups; failures and empty results are evicted for retry
-- `fallbackDelayMs`: 1200ms fallback delay from the first unblocked fallback decision within the preload range for a host/container/post; rescans preserve the pending deadline, current native arrival cancels it, and leaving range defers work until a fresh entry
-- `hideDecorativeBackgrounds`: true. Set false and reload to restore Reddit's marked background images. This affects native styling only. Decorative images remain excluded from ownership and early loading. Reconstructed images and galleries keep opaque black margins.
-- `preloadNativeImages`: true; nearby renderable sharp native pictures with loading="lazy" are promoted to eager. Disable and reload to retain Reddit's native loading hints. Only the loading hint changes; native sources/srcset and media layout remain unchanged.
-- `nativeImagePreloadMarginPx`: 1000px above/below the viewport. Only unfinished sharp images whose boxes overlap the host qualify; hidden/clipped slides, zero-box originals, blurred placeholders, fallback layers, and native-player hosts are excluded. One IntersectionObserver and existing scans initiate promotion; existing integrity pruning retires detached/reparented hosts. This can start nearby image transfers earlier, including animation; it does not force Reddit hydration or faster transfers.
-- `fallbackViewportMarginPx`: 1000px above/below the viewport; distant hosts defer automatic reconstruction while native unblur continues. A shared IntersectionObserver resumes processing on entry; integrity rescans provide fallback when the API is unavailable and prune detached/reparented hosts. The timer rechecks eligibility before starting reconstruction. Native image load events also cancel obsolete work and yield custom layers immediately.
-- `preferNativeReveal`: disabled by default so login-gated Reddit reveal controls do not suppress reconstruction
-- `useClickFallback`: disabled by default so Reddit login/register prompts are not opened repeatedly
-- `useSizedImagePreviews`: true by default; reconstructed single images use the smallest advertised aspect-matching preview covering the measured box at screen pixel density. Animation, missing sizing data, or insufficient previews retain the original. The preview classifier accepts the observed `cf.preview.redd.it` CDN host. Smart-crop candidates retain signed URLs and must match the original aspect ratio in metadata and after loading; other crop modes are excluded. A failed or mismatched preview retries the original while ownership remains valid. Set false to always use the original selected image source.
-- `imagePreloadTimeoutMs`: 8000ms deadline for each image preload; timed-out requests release their source and allow retry
-- `videoRecoveryTimeoutMs`: promotes fallback videos to visible controls when autoplay does not become usable quickly
-- `debugSlowScanMs`: 50ms by default; synchronous scan/mutation batches at or above this threshold emit `scan-slow`. Normal batches update aggregate timing snapshots only.
-- `debugFrameGapMs`: 100ms by default; foreground frame-callback gaps during scroll bursts increment `pagePerformance.frames` counters. Every detected slow frame contributes to the counters and emits a retained `scroll-frame-gap` event.
-- `debugTimerLagMs`: 100ms by default; lateness of the existing 1500ms integrity interval increments `pagePerformance.timer` counters and emits `page-timer-lag` at this threshold. Hidden-tab timing is excluded and visibility changes reset timing baselines.
-- `debugConsole`: false by default; enables `[Reddit External Unblur]` console output when true. Copy log and downloads remain available either way.
-- Video source ranking: probes a capped higher-quality ladder (`1080`, `720`), then the declared Reddit source, then lower fallbacks, and also checks the sibling `CMAF`/`DASH` family before giving up
-- Integrity rescan interval: the script reprocesses live NSFW blur containers every `1500ms` so lost fallback layers can be recovered after Reddit rerenders
-- URL polling interval: the script currently rescans on a `500ms` interval to catch client-side navigation
 
-The Copy log control uses viewport-fixed positioning and is reattached by the existing 1500ms integrity rescan. It adds no extra polling interval and does not change media recovery timing. Image handoffs add at most two animation-frame checks and one 250ms timeout, grouped into one retained event; hidden tabs skip frame checks and late callbacks stop at the final sample. Media-wait viewport snapshots are sampled at fallback timer firing, source selection, and load completion; native image events and observer entries also record viewport position. These samples add no polling. The separate passive timing listener samples frame gaps during scroll bursts, ends its frame chain 250ms after the last scroll event, and performs no DOM queries or geometry reads. Foreground timer-lag sampling reuses the integrity interval. Player progress and all matching post snapshots are collected on export, with viewport posts listed first; regular status comparisons omit playback time. Nearby native image boxes are additionally sampled during existing processing and native image load/error handling. Clipboard access is requested only on a button click; failed access opens a manual-copy panel.
+### Loading and appearance
 
-Automatic inline recovery uses `fallbackDelayMs` as the minimum separation between matching visible observations. At the default 1200 ms, the next existing integrity scan usually provides the second observation. `imagePreloadTimeoutMs` also bounds the inline load. No new polling or navigation is required. Background request summaries are diagnostic only and never cancel a shared source.
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `preloadNativeImages` | `true` | Promote eligible nearby images from lazy to eager. Disable to leave Reddit's loading hints alone. |
+| `nativeImagePreloadMarginPx` | `1000` | Vertical range in pixels for those hints. A larger range can start more transfers, including animations. |
+| `hideDecorativeBackgrounds` | `true` | Hide Reddit's marked backdrops. Turning this off restores their appearance. They remain excluded from promotion and foreground ownership. |
+| `useSizedImagePreviews` | `true` | For reconstructed single pictures, try the smallest adequate full-frame preview. Disable to use the original selection. |
 
-Embed diagnostics use existing scans for in-view cards and the full export snapshot. While hidden, only an in-view card matching the current post permalink receives the extra inspection. Feed tabs retain the foreground-only rule. They add no interval, media requests or playback changes. The fallback delay does not override an embed reservation.
+Hiding a background does not stop its request. Check [source sharing](DEBUGGING.md#inline-playback-and-background-requests) before attributing a transfer to the backdrop. Reconstructed layers keep opaque margins regardless of the backdrop setting.
+
+### Recovery and reveal
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `fallbackViewportMarginPx` | `1000` | Vertical range in pixels for ordinary reconstruction. Native reveal still runs for distant posts. |
+| `fallbackDelayMs` | `1200` | Wait in milliseconds from the first eligible decision for the same card and post. Also sets the minimum separation between qualifying visible samples for [inline playback](ARCHITECTURE.md#seamless-inline-playback). |
+| `imagePreloadTimeoutMs` | `8000` | Deadline in milliseconds for each image preload and for loading an inline substitute, including the RedGIFs frame. |
+| `videoRecoveryTimeoutMs` | `1800` | Check whether a reconstructed video needs controls if playback has not started. A playback error or rejected play request can expose controls earlier. |
+| `preferNativeReveal` | `false` | When enabled, matching Reddit reveal controls can block ordinary reconstruction even if they lead to login. |
+| `useClickFallback` | `false` | When enabled and the blur state already looks cleared, the script can click a matching control. The search can extend to the document and open login or registration prompts. Leave disabled for normal browsing. |
+
+The two margins are independent. Changing a loading hint cannot force Reddit to create the media element. A shorter fallback delay cannot override native playback priority. Rescans preserve an eligible deadline. Reentry after deferral starts a new one.
+
+### Diagnostic thresholds
+
+| Setting | Default | What gets recorded |
+| --- | --- | --- |
+| `debugSlowScanMs` | `50` | `scan-slow` for a measured synchronous batch at or above this duration |
+| `debugFrameGapMs` | `100` | `scroll-frame-gap` for gaps between sampled foreground frame callbacks during scroll bursts |
+| `debugTimerLagMs` | `100` | `page-timer-lag` for foreground lateness relative to the integrity interval |
+| `debugConsole` | `false` | Enable console messages prefixed with `[Reddit External Unblur]` |
+
+All three thresholds are in milliseconds. They control which timing samples produce events. Counters still update. The full in-memory trace, **Copy log** and [download commands](DEBUGGING.md#combined-export) remain available with console output disabled.
+
+## Silent retries
+
+Ordinary reconstruction permits one further attempt for an eligible failure on the same target. The next scan must find the tab visible, the host within reconstruction range, the deadline reached and no competing blocker. The retry requires no click or loading overlay.
+
+| First failure | Earliest retry |
+| --- | --- |
+| Network failure without a status, HTTP 408 or 5xx | 3 seconds, or later if required by `Retry-After` |
+| HTTP 429 | 30 seconds if the header is absent. Otherwise use the server delay with a 3-second minimum. |
+| Failed media preload | 3 seconds |
+| HTTP 403, other ineligible responses, invalid backoff, missing media or build exception | Stop quietly |
+
+The script accepts seconds or a date for `Retry-After`. A second failure stops that sequence. Trying an original after a sized preview fails stays within one build attempt. Inline playback has its own lifecycle and stops on a failed load for the current episode.
+
+## Fixed behavior
+
+These values and mechanisms are outside `CONFIG`.
+
+| Mechanism | Behavior |
+| --- | --- |
+| URL check | Compare the address every 500 ms. A change triggers a scan. |
+| Integrity scan | Every 1500 ms, revisit matching cards, prune stale targets and restore missing diagnostic controls or backdrop styling. |
+| Native image follow-up | Nearby load bursts share one replaceable 250 ms check per host. |
+| Handoff checks | Sample up to two animation frames and once after 250 ms. Hidden tabs skip frame checks. |
+| Scroll probe | Stop sampling 250 ms after the last scroll event. Tab visibility changes reset the timing baselines. |
+| Video preload | Each ranked video candidate has its own 8000 ms deadline. This is separate from the controls timeout. |
+| `mediaCache` | Internal map sharing successful and pending post lookups. Failed or empty results leave the cache. |
 
 ## Tuning rule
-- Native image state snapshots inspect every native image per nearby host during processing/errors and one 250ms follow-up shared by load bursts. Each load records its target image state, source-observation wait, viewport position, and matching Resource Timing entries without rescanning all host images; distant loads add no follow-up. Stable session IDs connect target load/error events with image snapshots without additional DOM queries. Silent recovery records per-image candidate, visibility, source-blur and computed CSS-blur evidence when assessing failed attempts. Native callback work appears in per-reason timing counters. Export includes every matching post/image and merges complete observer request history with available browser entries. A passive buffered Resource Timing observer retains image completions without DOM queries, extra requests, browser-buffer changes, or polling; its work appears in the `resource-timing` counters. Timing coverage is explicit, and history has no retention cap. Export puts each complete image snapshot on one JSON row while keeping outer structure indented; only whitespace is removed.
-- Prefer the smallest change that restores behavior on live Reddit pages.
-- Treat broader scanning, faster polling, or heavier fetch behavior as higher-cost changes that need runtime justification.
 
-Native video/iframe presence and revealed embed loaders take priority over the fallback timer, even before playback starts. Reducing `fallbackDelayMs` does not override this guard.
-
-Ordinary reconstruction allows one silent retry per attempt sequence after a network failure, HTTP 408, 429, 5xx or failed media preload. The minimum delay is three seconds. A 429 without Retry-After waits 30 seconds. A valid Retry-After can extend the wait. Invalid backoff, permanent denials such as 403, missing metadata and build exceptions stop quietly. The next eligible scan requires the same nearby target, a foreground tab and no native owner. The normal fallback deadline and last-image diagnostics remain unchanged.
+Start with the smallest reversible change supported by a [field report](DEBUGGING.md#first-debugging-pass). More polling, wider scans or extra requests need evidence that they improve what the user sees. Preserve automatic recovery, stable sizing and working native playback.

@@ -1,130 +1,146 @@
 # Debugging
 
 ## Image Recreation script
-- The full-session in-memory trace is always active; console output is gated by `CONFIG.debugConsole` (false by default).
-- Console prefix: `[Reddit External Unblur]`
-- Exported trace data includes:
-- scan/process/scheduling observations (unchanged repeats retain their timestamps)
-- scan batch count, last/maximum/average synchronous duration, processed-container count, and `scan-slow` events at 50ms or longer
-- exact native ownership reason, source, video ready/network state, paused/ended state, and media errors
-- all matching media snapshots, prioritizing viewport posts, with playback time, visibility/rendered size, and fallback-video state
-- normalized post URLs
-- candidate video URLs in probe order
-- which video URL actually passed preload
-- whether a built fallback later yielded back to Reddit native media
-- whether a previously built fallback layer was lost and retried
-- fallback layout seeding details, including whether the host needed an injected min-height and which height cap was applied
-- fallback image render-state snapshots, including load/error, natural dimensions, rendered box size, and computed visibility
-- media-type resolution and preload outcomes, including why fallback was skipped before fetch/build
-- selected image source and target/source dimensions, actual/intended fallback timer wait, and fetch/preload/build elapsed times
-- Main failure points:
-- Reddit login/register prompts appearing means automated reveal clicking should remain disabled
-- post JSON fetch failure
-- media URL extraction failure or low-quality source ranking, especially when a lower guessed video variant wins before the declared Reddit source
-- fallback gallery or image layers building successfully while the recreated `<img>` loads but the host/frame collapses to zero height, expands past Reddit''s intended media cap, or the image becomes visually hidden after insertion
-- preload failure
-- direct native unblur flipping the blur state/property without Reddit actually revealing usable media
-- video or gif-like posts resolving to the wrong media type or URL, comment permalinks failing to normalize back to a post URL, gallery posts collapsing to a single item, or fallback videos becoming a dead autoplay-only layer
-- Reddit DOM changes that prevent media attachment or rerender a previously built fallback layer away
-- native Reddit controls, galleries, revealed embeds, or visible media inside the blur wrapper being present when the fallback heuristic expected a broken state
+
+Capture the affected tab **before reloading**. Start with what was visible, then use the report to identify which decision the script made and what the browser could observe.
+
+| Symptom | Start with |
+| --- | --- |
+| Black player or missing animation | [Black embeds and GIFs](#black-embeds-and-gifs) |
+| Images appear after scrolling past | [Image timing](#images-loading-behind-scrolling) |
+| An image appears twice, flickers or changes size | [Picture checks](#picture-and-recovery-checks) and [handoff](#flicker-and-native-handoff) |
+| A card stays empty after a lookup | [Recovery failures](#recovery-failures) |
+| Scrolling stalls | [Timing and native blockers](#interpreting-hiccups-and-native-blockers) |
 
 ## Combined export
-- Event timestamps use millisecond offsets from the reported UTC session start. Adding the offset restores the exact original UTC timestamp, including dates across midnight or negative offsets. Each event remains in its original order.
-- Reproduce the issue, then click **Copy log** at the bottom right of Reddit before reloading, and paste the copied report into chat. The button stays fixed while scrolling and shows **Copied!** after a successful clipboard write.
-- If clipboard access fails or is unavailable, the panel selects the full report for Ctrl+C / ⌘C. It also offers **Download log**. Close or Escape dismisses the panel and returns focus to the button.
-- Run `log()` in the browser console on Reddit to download `reddit-nsfw-log.txt`.
-- Clipboard text and downloads use the same report format: page/user-agent/session metadata, retained/repeated observation counts, snapshots from loaded RedditNSFW scripts, and the combined event trace. Image Recreation's snapshot includes version, active settings, document state, viewport/scroll position, and media-layer counts.
-- Repeated payloads and URLs use report-local references such as `@detail1` and `@url1`. Their complete values appear in the dictionaries; expand details first, then URLs. Every retained event and timestamp remains, and references preserve signatures, fragments, and nested fields. History has no event-count limit or eviction; repeated payloads share storage.
-- Logs include visited page/post URLs and media URLs, with known Reddit/Cloudflare challenge parameters stripped from shared URLs. Other media query parameters and fragments are retained. They remain in memory across client-side navigation, reset on reload, and are only copied or downloaded on request; nothing is uploaded automatically.
-- `window.redditNSFWExportLog()` is the explicit alias.
-- `window.redditImageRecreationExportLog()` also calls the export. The removed standalone Auto Unblur script is no longer part of the maintained debug surface.
+
+1. Keep the affected post in view and click **Copy log** at the bottom right. **Copied!** confirms a clipboard write.
+2. If the clipboard is unavailable, the panel selects the report. Press **Ctrl+C** or **⌘C**, or choose **Download log**. **Close** or **Escape** returns focus to the button.
+3. Review the report before sharing. Include the symptom, whether it occurred in the feed or a separate tab, and the post ID if known.
+
+The console commands `log()`, `window.redditNSFWExportLog()` and `window.redditImageRecreationExportLog()` download `reddit-nsfw-log.txt`. They use the same formatter as the clipboard. Console messages use `[Reddit External Unblur]` and require `debugConsole`. The trace runs independently.
+
+**Scope and privacy.** The script keeps all recorded events, repeats and timestamps in memory across same-page navigation. Copying and downloading leave history intact. A reload starts over. Reports include visited pages, posts and media addresses. Known challenge parameters are stripped, but other query values, signatures and fragments can remain. No automatic log upload occurs.
+
+**Reading a report.** Check the header, `script-start`, version, settings, document state, scroll position and viewport. The snapshot lists every current matching card, with viewport cards first, and the native image rows collected for each. The event history can include posts that have since left the page.
+
+- Add each signed millisecond offset to the UTC session start to recover event time. Retain the recorded order, including events with identical times.
+- Expand `@detail` references first and then `@url` references using that report's dictionaries. Formatting and shared entries preserve the recorded values. Each snapshot image occupies one complete JSON row.
+- Match tabs by normalized post URL. Element IDs, dictionary tokens and performance clocks are local to each session.
 
 ## First debugging pass
 
-When a report leaves several plausible causes and the wrong fix could disrupt working media, improving the diagnostics is an acceptable first release. Explain the missing evidence, which observations distinguish the causes and when to copy the next log. The user can supply a fresh report from the affected tab. Implement independently supported fixes in the meantime, with enough evidence to verify each one in live use. Keep the probes quiet, inexpensive and part of the full session trace.
-
-- Confirm Image Recreation is enabled and disable any old standalone Auto Unblur installation to avoid overlapping behavior.
-- Check whether Reddit still renders a `shreddit-blurred-container`.
-- Reproduce the issue, then click **Copy log** before reloading or changing logic when the problem is live in the browser. Every recorded observation remains in the page session, including repeated decisions. Copies and downloads do not clear the history.
-- For unstable cases where Reddit native media appears intermittently, check whether the trace contains `fallback-build-success` without a later `fallback-yielded-to-native`.
-- For disappearing fallback cases, check whether the trace contains `fallback-layer-lost`.
-- Check whether the post JSON still exposes the needed media URLs.
-- Inspect the copied trace before changing logic. Enable `CONFIG.debugConsole` in the userscript only if live console output is needed.
-
-## Repository checks
-
-`npm test` runs the following checks against the maintained userscript:
-
-- `build/check-userscripts.js`: JavaScript syntax and Tampermonkey header validation.
-- `build/check-media-recovery.js`: isolated checks using the real helpers for stable fallback deadlines under repeated scans, nearby native loading-hint promotion/exclusions, observer entry and cleanup, unchanged native sources, and the 1200ms recovery deadline, host reuse and detached-host cancellation, viewport deferral/entry/retirement, HTTP response metadata, display-sized image selection at different pixel densities, height caps, preview signatures and original-source recovery, request retries and caching, query-bearing video URLs, native image visibility/readiness, native playback ownership, obsolete fallback cancellation, and image preload cleanup.
-- `build/check-log-controls.js`: shared report formatting, legacy downloads, clipboard success/failure, manual selection, navigation snapshots, control reattachment, complete history beyond the former cap, repeated observation timestamps, complete post/image snapshots, lossless dictionary round-trips, native callback timing/coalescing, resource observer retention, queued-entry draining, overlapping/identical requests, timing availability, compact image-row round-trips and stable clone/source-change identity, compact event field preservation, nested scan timing, foreground timer/frame gaps and hidden-tab exclusion, native-player ownership/error details, automatic inline playback, silent retry limits, native render-state evidence and handoff, native image source-observation wait and matching request timings, native image sizing/completion samples, viewport sampling, and URL redaction across clipboard/manual/download paths.
-
-These checks do not validate live Reddit rendering. Use the [README workflow](../README.md#workflow) for combined doc sync, tests, and build verification, and capture a live report when the browser surface fails.
+1. Confirm the installed version and [supported host](ARCHITECTURE.md#shared-assumptions). Disable old standalone Auto Unblur copies. Check `scan-found-blurs` and `process-blurred-container` for the expected NSFW wrapper and host.
+2. Follow the post's `normalizedPostUrl` from `schedule-fallback` to a native owner, deferral, timer or build attempt. A cleared blur property alone cannot establish that the media appeared.
+3. Compare the same post under similar conditions. Record visible effects separately from successful requests, preloads or layout measurements. A quiet capture can miss intermittent failures.
+4. If the log cannot distinguish causes and a speculative fix could disturb working media, ship inexpensive diagnostics first. Explain the missing evidence and how the next capture can distinguish the causes. Proceed with independently supported fixes and include evidence to verify each in live use.
 
 ## Interpreting hiccups and native blockers
-- `pagePerformance.frames` records foreground frame-callback gap samples during scroll bursts (including the first wait from scroll to callback); `pagePerformance.timer` records lateness of the existing 1500ms integrity interval. Each reports sample/slow counts and maximum delay, with `frameSupported` indicating browser support. These are scheduling measurements rather than displayed-frame or CPU measurements.
-- `scroll-frame-gap` records a gap of at least `debugFrameGapMs` (100ms), with every detected slow sample retained as an event and counted. `page-timer-lag` records interval lateness of at least `debugTimerLagMs` (100ms). Both include page, scroll position, and last scan context. A large gap with small scan durations points to work outside those measured batches, but does not identify Reddit code, decoding, browser extensions, or GPU activity as the cause.
-- Hidden-tab timing is excluded and visibility changes reset baselines. Frame sampling ends 250ms after the last scroll event; a delayed final callback is still measured. Timer samples are coarse and can miss shorter stalls, while frame callbacks cannot detect every compositor or visual hitch. No scrolling or no supported frame API means no scroll-frame samples, not proof of smooth rendering.
-- Event details use compact JSON or dictionary references, preserving every retained field, URL, timestamp, and event order; outer snapshots remain indented, with one complete JSON row per image. All recorded repeats and errors remain in session history.
-- `native-resolved` means fallback was blocked by the native-ownership guard. `native-video-present` and `native-iframe-present` reserve native playback even while loading or hidden; they do not prove playback succeeded. `visible-loaded-image` identifies an image that passed readiness and visibility checks.
-- `schedule-fallback` records the ownership reason and stable player state when they change. `native-media-error` preserves newly observed video errors separately from routine status history. Playback time is sampled on copy/download so normal playback does not flood the trace.
-- `scanTiming` measures synchronous script batches; a `scan-slow` event includes the batch reason, elapsed time, processed-container count, and document visibility. Nested mutation scans count once. These timings help investigate processing hiccups but cannot attribute all Reddit/browser stalls or asynchronous media delays.
-- Keep the affected post in the viewport when copying so its current media state is listed first in the complete snapshot. Iframe/embed playback remains uninspected.
+
+| Signal | Interpretation |
+| --- | --- |
+| `scanTiming` and `scan-slow` | Synchronous script batches, total, average, maximum and processed containers. Nested scans count once. Inspect `byReason` for mutation, integrity, native image events, follow-ups, loading hints, resource timing, fallback timers and inline playback. |
+| `pagePerformance.frames` and `scroll-frame-gap` | Foreground animation callback gaps during scroll bursts. No samples can mean no scrolling or no supported frame API. |
+| `pagePerformance.timer` and `page-timer-lag` | Lateness of the existing integrity interval. Coarse sampling can miss brief stalls. |
+| `page-visibility` | Visibility transitions reset timing baselines. Hidden intervals do not count as foreground stalls. |
+
+Compare the page, scroll position and last scan around a gap. A nearby scan can be unrelated to the gap. Account for work outside the main scan before attributing a stall or clearing the script. These probes cannot isolate decoding, GPU work, Reddit code, extensions or asynchronous waits. See [thresholds and cadence](TUNING.md#diagnostic-thresholds).
+
+`schedule-fallback` retains **every** decision. A `native-resolved` blocker means Reddit has priority. Check the owner reason.
+
+- `visible-loaded-image` passed the script's image checks. See [external copies](#picture-and-recovery-checks) for pictures outside the card.
+- `native-video-present` and `native-iframe-present` reserve playback even while hidden or loading. A changed owner state with a video error emits `native-media-error`. Regular scheduling comparisons omit video time.
+- `revealed-embed-present` can describe a loader. Check [embed samples](#black-embeds-and-gifs) for nested player progress and errors. A reserved player can still be blank.
 
 ## Images loading behind scrolling
-- Automatic fallback waits until the host is within `fallbackViewportMarginPx` (1000px) of the viewport, then starts the configured 1200ms fallback delay. `fallback-deferred` records out-of-range decisions; `fallback-viewport-entered` records an IntersectionObserver entry and its viewport position. `deferredFallbacks` counts tracked deferred hosts. Scrolling out of range before the timer fires defers work again. Without the observer API, integrity rescans resume eligible work.
-- `native-image-preload` records an actual lazy-to-eager change on a nearby native picture, with element ID/source observation time and viewport position. The default range is `nativeImagePreloadMarginPx` (1000px); only renderable, unfinished sharp images overlapping their media host qualify. Source/srcset and Reddit source selection stay unchanged. `nativePreloading` includes enabled/support status, tracked hosts, and promotion count; `scanTiming.byReason["native-image-preload"]` measures observer callbacks, while regular visits and pruning are included in their outer mutation/integrity batches. Compare promotion time, subsequent source changes, request start/end, and native load by image ID to verify earlier initiation. No observer means existing scans provide promotion. Loading hints do not prove fetching or painting began.
-- `native-image-load` / `native-image-error` capture target image readiness/dimensions, stable session `imageState.imageId`, source `firstSeenMs`, `sourceObservedWaitMs`, candidate/blur/visibility state, the image's viewport position, and matching `resourceTimings` when available. `sourceObservedWaitMs` is measured from the first script observation of that source, which may occur after the request started; it is not a network duration. Request timing entries in the same event link browser timings to the image ID and post when available. A usable native load cancels obsolete fallback work immediately. `native-image-state` records changed host dimensions, fallback sizing ownership, and every native image with source, stable session `imageId`, first observed source time, completion, natural dimensions, loading/decoding attributes, and element box dimensions. Nearby hosts are sampled during processing/errors and one 250ms follow-up shared by load bursts, if the target remains unchanged. Identical observations retain their timestamps; copied post snapshots include every native image.
-- Match `imageState.imageId` in load/error events to `imageId` in snapshots to distinguish native clones sharing a URL. IDs belong to elements for the session; replacing a source keeps its element ID while resetting `firstSeenMs`. This is the first script observation of that source on that element, possibly at load time, rather than the DOM creation or request start. A later same-URL load on another element need not indicate a new transfer or a long decode.
-- `scanTiming.byReason` separates native-event/follow-up work from scanning. Earlier versions measured scans while excluding these native callbacks, so short scan times alone could not rule out script overhead.
-- `image-resource-timing` retains every image request delivered by a passive buffered PerformanceObserver, even if its post later leaves the DOM or the browser resource timeline fills. The browser normally buffers only 250 resource entries; observer delivery preserves later completions without changing this browser setting. Export drains queued entries before counting history. `resourceTiming` reports observer support/start/error, image entries retained, current browser resource/image counts, and observed buffer-full notifications. No matching timings with a full browser buffer is a coverage gap, not proof of instant loading. The observer cannot recover entries already missing at startup; unsupported/failed observers fall back to available export-time entries. See the [browser API documentation](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming#managing_resource_buffer_sizes).
-- Exported image `resourceTimings` merges complete observed history with matching browser entries still available on export, preserving request multiplicity without duplicating overlap. Each includes start, duration, response end, request/response start, body sizes, and initiator type, when available. Compare its start with `firstSeenMs` on the performance clock (`timingClock`) to investigate source discovery versus request scheduling. A first observation after request start does not establish earlier discovery. Null timing lists mean the API/source is unavailable; empty lists mean no matching entries are available from either source; zero fields can be restricted or cached and do not prove instantaneous networking. Resource duration does not identify Reddit, CDN, network, decode, or rendering cost by itself; `decodedBodySize` is response-body bytes, not decoded pixel memory. The `resource-timing` measurement includes observer work.
-- Compare native image and host dimensions before/after a transition to distinguish image resizing from host resizing or removal of fallback sizing. These samples can miss intermediate changes and do not measure painted image content inside an unchanged element box. An embed loader remains an ownership signal rather than proof of playback.
-- `fallback-timer-fired` includes `waitMs` and `intendedWaitMs`. Repeated scans retain the original deadline for the same host/container/post. Event-loop delays can still make the actual wait longer. When available, `fallback-timer-fired.lastResolvedNativeImage` records the last usable native image ID/source, age, connection and host-membership state, source match, readiness, visibility, rendered size, and any matching image-error invalidation. This history is diagnostic only and does not postpone fallback. `fallback-timer-cancelled` records a disconnected or replaced target at firing time.
-- `resolved-media.fetchElapsedMs` measures the post lookup; `image-preload.elapsedMs` measures the image load wait; `fallback-build-success.elapsedMs` measures the build attempt including asynchronous waits, beginning after the fallback timer fires. These are elapsed wall times, not measurements of browser CPU or decoding cost.
-- `image-source-selected` reports the original and selected URL, selection reason, pixel target, and chosen dimensions when known. `previewCandidates` includes total/eligible counts, candidate host counts, and rejection counts (`unsupported-host`, `invalid-dimensions`, `blurred`, `cropped`, `too-small`, `not-smaller-than-original`, `aspect-ratio`). Reddit's `cf.preview.redd.it` host is recognized; advertised `crop=smart` previews must match both advertised and loaded aspect ratio. `display-sized-preview` means an advertised preview covers the display box at the current pixel density. Original selection is retained for animation, missing layout/metadata, unavailable adequate previews, or disabled sizing.
-- `image-preview-failed` records a failed selected preview before retrying the original, including `load-failed` versus `loaded-aspect-ratio`. `image-preload.ok` reports loading success; `.usable` also reflects the frame check. Native ownership and connectivity are checked after each preload, so obsolete work cannot retry or replace newly arrived native media.
-- Compare source dimensions with the rendered image box in `fallback-image-state`; a successful load alone does not establish smooth scrolling. Native media may still load separately and later take ownership.
-- `fallback-timer-fired.viewport`, `image-source-selected.viewport`, and `image-preload.viewport` record host connection, viewport intersection, top/bottom, scroll position, and tab visibility. An on-screen start followed by completion above the viewport indicates that the user scrolled past during loading. These are sampled positions, not continuous exposure durations; timer firing follows the configured fallback delay, and successful preload is before insertion.
+
+Follow the same post and `imageId` through these observations.
+
+| Stage | What to compare |
+| --- | --- |
+| Discovery | `native-image-state` records nearby host size, fallback sizing, sources, loading and decoding attributes, completeness, natural dimensions and rendered boxes. An element keeps its ID across source changes. A different element can reuse the same URL. |
+| Promotion | `native-image-preload` marks a real lazy-to-eager change. Compare its source and viewport with the later load. Reddit can still change its selection. `nativePreloading` reports support, tracked hosts and promotion count. |
+| Request | `image-resource-timing` and matching `resourceTimings` show start, duration, response end and available sizes. Use `timingClock` to compare `firstSeenMs` and `startTimeMs`. Event offsets use the session start instead of the performance clock origin. |
+| Completion | `native-image-load` and `native-image-error` include the target, candidate and blur checks, dimensions and image and host positions. `sourceObservedWaitMs` starts when the script first observed that source, which can be after the request started. |
+| Follow-up | Nearby loads share a delayed sample per host. A source change, detached target or distant load can cancel it. A GIF can have natural dimensions before completion. Neither dimensions nor completion identifies the first painted frame. |
+
+**Timing coverage.** The passive resource observer retains delivered image entries even if the [browser timeline fills](https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming#managing_resource_buffer_sizes) or a post leaves the page. Export drains queued observations and merges matching timeline entries, preserving distinct requests without double-counting overlap. Check `resourceTiming` for observer support, startup errors, retained entries, buffer counts and full-buffer notifications.
+
+A null list means the timing API or source was unavailable. An empty list means no match was available. Restricted or cached values can be zero. Entries already missing at startup cannot be recovered. `decodedBodySize` measures response bytes. A small display box can still require a large transfer or decoded image allocation.
+
+**Ordinary fallback.** Compare `fallback-deferred`, `fallback-viewport-entered` and `deferredFallbacks` with the [reconstruction margin](TUNING.md#recovery-and-reveal). Check `fallback-timer-fired.waitMs` against `intendedWaitMs`. The timer rechecks range, so firing alone does not establish a fetch. `fallback-timer-cancelled` identifies an obsolete target at the deadline.
+
+Compare the viewport at timer firing, `image-source-selected` and `image-preload`. Starting on screen and finishing above it suggests the user scrolled past during loading. These are isolated samples. Preload precedes insertion.
+
+- `resolved-media.fetchElapsedMs` covers lookup and resolution up to the event. `image-preload.elapsedMs` covers the load wait. `fallback-build-success.elapsedMs` covers that whole attempt. Avoid adding overlapping intervals.
+- `image-source-selected` records the selection reason, original and selected addresses, target size and dimensions when known. `previewCandidates` counts hosts, eligible candidates and rejection reasons such as blur, crop, aspect ratio or insufficient size. See [selection rules](ARCHITECTURE.md#ordinary-reconstruction).
+- `image-preload.ok` reports loading. `usable` also checks the frame. `image-preview-failed` distinguishes a load failure from a loaded aspect mismatch before the original is tried.
 
 ## Black embeds and GIFs
 
-Copy the log **in the affected tab** while the media area is still black, before reloading or retrying. If possible leave it visible for several seconds first so more than one sample is available. If playback returns, another copy from the same tab includes the transition.
+Leave the affected tab in front for about ten seconds if possible. Copy while the area is black. If playback returns, another copy in the same tab includes the transition. A second report from the same post in its feed or a foreground tab makes a useful comparison.
 
-- A `revealed-embed-present` owner reserves native playback. The January 1 report showed two loaded, blurred previews shrinking to zero inside a stable container. No reconstruction or JSON request occurred in that tab. A separate lightbox retry produced a 403 on a different post.
-- Compare `native-embed-state` observations with `mediaDiagnostics.posts[].embed` at export. Each records the viewport, owner ID and detected surfaces, including open shadow roots. Compare the same node ID over time. A changed ID indicates replacement. Check image readiness, blur and visibility, video dimensions, current time, paused state, frame counters and errors. A decoded frame or advancing clock alone cannot prove what was painted.
-- Starting with 1.51, compare `script-start.visibility`, `page-visibility` and the visibility of each embed sample. A post open in the background can have fewer scans because the browser controls timer delivery. The matching in-view post now contributes samples even while hidden. A long session alone does not establish a long foreground wait.
-- `children` counts direct light DOM children. For a loader or embed, `shadowContent` is null when no open root is accessible. Otherwise compare its direct child count, tag counts, assigned elements, alert and progress markers, and text presence. These are structural observations. Text can be hidden or unrelated to a failure. `busy` checks the wrapper's busy attribute. `hasEmbedData` and `configuredFrame` flag nonempty HTML or embed attributes and literal iframe markup within them. Neither implies a live frame. Raw messages and embed markup are omitted.
-- For a reproducible blackout, leave the affected tab in front for about 10 seconds, then copy before reloading. If the same post works when opened directly in the foreground, a second report from that tab provides a useful comparison.
-- A loader with no detected player may still contain inaccessible content. A loaded iframe does not prove playback. Closed shadow roots and cross-origin frames cannot be inspected. Do not cover a reserved player based on elapsed time alone.
+1. Check `script-start.visibility`, `page-visibility` and each sample's viewport. A long session can include little foreground time. A matching permalink can also supply hidden-tab samples.
+2. Compare `native-embed-state.surfaces` with `mediaDiagnostics.posts[].embed` at export. A stable node ID lets you compare readiness, dimensions, current time, paused state, frame counters and errors. A changed ID indicates a replacement.
+3. Distinguish wrapper configuration from real content. `children` counts light DOM children. `shadowContent` summarizes an accessible open root, including direct children, tags, slot assignments, alerts, progress markers and text presence. Null means no open root was accessible. `busy` reflects the wrapper's busy attribute.
+4. `hasEmbedData` and `configuredFrame` indicate configuration, including literal iframe markup. Look for an actual iframe or video. The report omits raw markup and message text. Closed roots and frame contents remain inaccessible. Even an advancing clock does not prove what the user saw.
+
+A January 1 capture showed two loaded, blurred previews shrinking to zero inside a stable container. The loader reserved playback, so ordinary reconstruction never ran. A separate lightbox report recorded HTTP 403 for a different post. Keep those failure paths separate.
 
 ## Inline playback and background requests
 
-- Starting with 1.53, compare the affected post in the feed and its own tab. A healthy feed may already have an iframe. An otherwise empty configured wrapper can report `recognizedRedgifsFrame`. The script only uses a recognized provider address. The replacement is separate from the native surfaces.
-- Check `native-embed-state.recovery`, the exported post's `inlinePlayback` and `inline-playback` events. Reasons are `empty-redgifs-frame` or `failed-gif-preview`. Matching visible observations lead from `waiting` to `loading`. A `frame-load` event means the iframe reported loading. Only a visual check confirms playback. An `image-load` requires nonzero GIF dimensions. `failed` records an error or timeout, and `retired` explains when the substitute was removed.
-- Check that the original media area keeps its dimensions and fills automatically without a script prompt or a new tab. If the screen stays black, use **Copy log** in that same tab. Check for a native iframe arriving late or a player returning to normal.
-- In `backgroundRequests`, compare `backgroundImageIds` with `otherImageIds` for the exact URL across all observed sources. A nonempty second list means the same URL was seen on other images, even if they never completed. Match IDs with image state and load events for post, loading hint, visibility and viewport. `requestCount` and `durationsMs` reflect matching browser timing entries, not a byte count or proof a particular element started a transfer. Zero means no match, null means unavailable. Do not sum overlapping durations as user wait time.
-- For a late GIF, distinguish first observed dimensions from load completion and visible playback. A pending image with natural dimensions can have an incomplete transfer. The trace cannot establish its first painted frame. For videos compare error, readiness, frames and viewport together.
+**Inline recovery.** Compare `native-embed-state.recovery`, the exported post's `inlinePlayback` and `inline-playback` events. The substitute stays separate from the native surfaces. See [qualifying failures](ARCHITECTURE.md#seamless-inline-playback).
+
+| Signal | Meaning |
+| --- | --- |
+| `empty-redgifs-frame` | An empty configured wrapper had a recognized provider address. Check `recognizedRedgifsFrame` when present. |
+| `failed-gif-preview` | The native MP4 preview failed without playback. The script tries an inferred original GIF address. |
+| `waiting` → `loading` | Matching visible observations met the minimum separation and the target still qualified. |
+| `frame-load` or `image-load` | The iframe reported a load or the GIF loaded with positive dimensions. Verify playback and sizing visually. |
+| `failed` or `retired` | Inspect the cause for timeout, error, changed target, viewport exit or native return. |
+
+**Background requests.** In `backgroundRequests`, compare `backgroundImageIds` with `otherImageIds` for the exact URL. Other elements can share a source even if they never complete. Match IDs to load events for visibility and timing. `requestCount` and `durationsMs` reflect matching browser entries. A zero count means no matching entries. A null count means unavailable timing. Do not infer which element initiated a shared request or add overlapping durations as user wait time.
 
 ## Picture and recovery checks
 
-- With `hideDecorativeBackgrounds` enabled, inspect `decorativeBackground` and computed `visibility` on image rows. Check portrait margins, gallery navigation and GIF playback without resizing the foreground.
-- Open a sharp picture in the same post's lightbox and return. Look for `samePostLightbox` and owner reasons `same-post-lightbox`, `moved-native-image` or `visible-post-image-copy`. Confirm a usable image suppresses recovery. A hidden or disconnected node still permits the usual deadline. Check the last image's viewport, source and host membership when a retry is scheduled.
-- `fallback-target-changed` compares the old and current post when discarding a reused card's work. `fallback-layer-lost` reports a removed media layer. Confirm the next decision uses the current post and that a native player still wins.
+- Scroll continuously. Check readiness at viewport entry, stable dimensions and gallery navigation. With backdrop hiding enabled, inspect `decorativeBackground` and computed `visibility`.
+- Open a sharp picture in the same post's lightbox and return. Look for `samePostLightbox` and owner reasons `same-post-lightbox`, `moved-native-image` or `visible-post-image-copy`. A visible qualifying picture should suppress recovery. A hidden or detached one alone should leave the ordinary deadline intact.
+- Check `fallback-target-changed` for recycled cards and `fallback-layer-lost` for removed media layers. Confirm the next decision uses the current post.
+- Verify that recovery happens inside the card without a prompt or new tab. Test a working player alongside a failing one to detect accidental replacement.
 
 ## Flicker and native handoff
-- All sampled image phases, timestamps, changed states, and errors remain. `fallback-image-state.connected: false` identifies a removed fallback, so a zero box after native handoff is not automatically a display failure.
-- `fallback-yielded-to-native` includes native ownership, `hostHeightBefore`, `hostHeightAfter`, and `nativeStillResolved`. `native-handoff-layout-lost` flags immediate loss of native usability after removing the fallback layer or its temporary sizing.
-- `native-handoff-followup.checks` groups `frame-1`, `frame-2`, and `after-250ms` samples for image handoffs. Each includes actual elapsed time, `sameTarget`, previous-image connection, host dimensions, and current native ownership/readiness. `sameTarget: false` marks detached, reparented, or changed-post targets; null dimensions then do not indicate a collapse. Hidden tabs skip frame samples; delayed callbacks can produce fewer samples.
-- These snapshots narrow layout investigations; they do not measure every rendered frame or prove that a handoff was visually smooth. Copy soon after a hiccup to include the relevant current DOM snapshot alongside the complete event history.
+
+Compare `fallback-layout-seeded` with `fallback-image-state`. The layout event records measured and natural dimensions, aspect ratio and whether the script seeded the host height. It does **not** export the calculated numeric height cap. Compare actual boxes with [layout rules](ARCHITECTURE.md#ordinary-reconstruction). Check insertion, load, error and delayed samples. A zero box after `connected: false` can reflect removal.
+
+`fallback-yielded-to-native` records the owner and host heights before and after removal. `native-handoff-layout-lost` flags immediate loss of native usability. For image handoffs, `native-handoff-followup.checks` groups up to two frame samples and a delayed check. Inspect `sameTarget`, elapsed time, connection and dimensions. A changed target makes null dimensions inconclusive. Hidden tabs can skip frames, and these checks can miss intermediate changes.
 
 ## Recovery failures
-`fetch-post-data-failed.request` includes the request URL, response status/URL, redirect flag, content type, Retry-After header, and elapsed time when available. A 403 explains the auxiliary metadata rejection only. Failed and empty lookups leave the cache. See [Tuning](TUNING.md) for retry eligibility and delays.
 
-`fallback-build-failed` reports the attempt, failure category, status and retry delay. `fallback-recovery-state` records the phase, retry deadline on the performance clock, pending native source, current owner, last usable image with connection and host membership, readiness, error invalidation, visual styles, individual image render paths and viewport. `retry-wait` allows one eligible rescan to retry. `stopped` keeps the same target quiet. Check for `fallback-build-success` or `fallback-yielded-to-native` after that decision. No user interaction is required.
+- **Post identity.** Check `missing-overlay-host`, `missing-post-href`, `normalize-post-href-failed` and `fetch-post-url-failed`. Confirm a comment link resolved to its parent post. If login prompts appear, check the [reveal options](TUNING.md#recovery-and-reveal).
+- **Metadata.** `fetch-post-data-failed.request` contains the request and response URLs, status, redirects, content type, Retry-After and elapsed time when available. A 403 establishes rejection of the auxiliary lookup. It cannot explain the rejection or show that the native picture failed.
+- **Resolution.** Check `resolved-media.mediaType` against the expected post. For galleries compare `gallery-preload` and `gallery-render-index`. For timeouts check `image-preload-timeout`. `unblur-property-failed` and `fallback-build-error` identify different stages.
+- **Retry.** `fallback-build-failed` gives the attempt, category, status and retry delay. `fallback-recovery-state` includes pending native source, owner, phase, retry deadline, viewport, visual styles, individual image render paths and last usable image. `retry-wait` permits one [eligible retry](TUNING.md#silent-retries). `stopped` keeps the same target quiet. Check for `fallback-build-success`, `fallback-suppressed` or native handoff afterward.
 
-`fetch-post-url-failed` records invalid URLs, `unblur-property-failed` records native property failures, `image-preload-timeout` flags a missed image deadline and `fallback-build-error` records unexpected exceptions. Startup and current snapshots report userscript version 1.53.
+### Native image replacement
 
-For a second animation showing along a fallback video edge, confirm userscript 1.30 or newer is installed. Its video layer uses an opaque black background and clips overflow to hide underlying Reddit media around the fitted video. This addresses layer bleed-through; it does not diagnose artifacts encoded in the video itself.
+On 2026-11-12, images 421 and 422 loaded at +15 s. After a URL change at +17.5 s, the nodes left the post host. They were usable again before the old controls disappeared at +27.5 s and +36.1 s. The trace establishes DOM removal and return. It cannot show whether the browser continued painting the images.
 
-If a preview image covers an actual stream, use 1.31 or newer: 1.29 relaxed native-player ownership and allowed fallback reconstruction too early. Version 1.30 only masked edge bleed-through. Version 1.31 restores native playback priority and invalidates obsolete work after fetch/preload. A stuck native player may consequently remain native, as in 1.28; capture log() and the affected media DOM before changing this priority again.
+The former grace period added 2.2 s to ordinary recovery and still missed the longer gap. Keep `lastResolvedNativeImage` as evidence only. Compare its ID, source, age, connection, host membership, source match, dimensions, readiness, visibility and error invalidation at timer and recovery decisions. See [recovery safeguards](ARCHITECTURE.md#recovery-safeguards).
+
+### Video recovery
+
+Check `video-candidates` in probe order, `video-candidate-failed` and `video-candidate-selected` or `video-candidate-none-playable`. Preload success cannot establish autoplay. Inspect native and fallback player state separately.
+
+Version 1.29 weakened native priority and could cover a stream with a preview. Version 1.30 added an opaque clipped video layer to prevent edge bleed but did not solve ownership. Version 1.31 restored native priority and stale-work checks. Preserve that protection when investigating an apparently stuck player.
+
+## Repository checks
+
+`npm test` runs three local suites. Use the [README workflow](../README.md#workflow) for full verification, including generated documentation and version handling.
+
+| Check | Coverage |
+| --- | --- |
+| [Userscript](../build/check-userscripts.js) | Catalog file presence, required header tokens and JavaScript syntax |
+| [Media recovery](../build/check-media-recovery.js) | Native loading hints, scheduling and deferral, stale targets, ownership, preview sizing, video URLs, preload cleanup, caching and HTTP diagnostics |
+| [Log controls](../build/check-log-controls.js) | Clipboard and downloads, redaction, full history, timing, image identity, backdrop sharing, lightboxes, embed inspection, inline recovery, silent retries and handoff |
+
+Passing these checks verifies the tested scenarios. Live Reddit markup, installed versions, cross-origin playback and visible results still require field evidence.

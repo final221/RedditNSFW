@@ -1,17 +1,13 @@
-## User working preferences
+# RedditNSFW preferences
 
-- For this repository, the user authorizes commits and pushes of changes to `origin` without per-commit confirmation. Use the configured GitHub SSH remote, which is authenticated without requiring the user to supply credentials. This is user authorization; it does not bypass the app's sandbox or automated-review gates. Follow those system gates without asking the user to repeat the standing authorization.
-- A request to discuss, assess, or suggest optional work is not approval to implement it. Explain tradeoffs and work only on the selected step; do not add speculative changes just to finish a plan.
-- For multi-step code reviews, the user prefers a clear ordered plan with progress reported as each step is completed.
-- The user shares browser diagnostics by pasting them into this chat. Require full session history, including repeated observations and timestamps, with complete post/image snapshots. Reduce report size through lossless representation and shared data, never retention caps, truncation, or discarded observations. Prefer directly copyable text and controls accessible while scrolling; downloading a file is supplementary.
-- The user judges feed responsiveness by whether images are ready during continuous scrolling; eventual successful loading alone does not meet the browsing goal. Stable image sizing and unobtrusive loading/retry transitions are part of that goal.
-- Performance and reliability investigations should proactively add or refine economical logging or counters that preserve recorded information to verify changes and distinguish plausible causes when existing evidence leaves important questions unanswered. Do this during the current investigation; do not stop at stating uncertainty or wait for a separate request. The user explicitly authorizes these diagnostic improvements. Keep normal browsing quiet and cheap. When reporting an unresolved cause, explain which diagnostic gap was addressed and what the next capture can establish.
-- The user authorizes the assistant to maintain durable context when lasting repository knowledge or preferences change. Routine maintenance does not require another permission request.
+## Local preferences
 
-## Cross-cutting repository knowledge
+The user judges feed responsiveness by whether pictures are ready as they scroll into view during continuous browsing. Keep image sizes stable. Recovery should happen automatically in the original media area without clicks, prompts or new tabs. Keep native controls and **Copy log** available.
 
-- Diagnostic captures establish only what their coverage observes. Missing errors or successful intermediate operations do not prove unobserved intermittent issues are absent or media browsing is healthy; a failed auxiliary recovery does not establish failure of the primary media path. Separate observations, plausible explanations, and unmeasured behavior. Performance attribution must include all relevant script-owned callbacks, rather than just one subsystem's timings.
-- A visible picture can make a failed-recovery `Try again` control a false positive. Treat post-JSON errors as auxiliary recovery failures, and capture current native ownership plus each image's candidate, rendered visibility, blur state, and viewport when deciding whether to show or remove that control.
-- Do not add a time-based native-image grace: it added 2.2s before ordinary fallback and did not cover a longer Reddit DOM replacement gap. Keep the last usable image as diagnostic evidence only, including ID/source/age, connection and host membership, source/readiness/render state, and matching image-error invalidation.
-- A 2026-11-12 capture showed sharp native image nodes 421/422 loaded at +15s, disappeared from the post host after a URL change at +17.5s, then reappeared as usable before recovery controls were removed at +27.5s and +36.1s. This establishes DOM removal/reappearance around the controls, not whether pixels remained painted during the detached interval.
-- Media cost depends on source dimensions as well as displayed size. A small on-screen image can still require a large transfer and decoded allocation; consider both when investigating responsiveness or evaluating media-source choices.
+The user pastes reports into chat. Keep **Copy log** within reach while scrolling and downloads available as a backup. Preserve the entire session, including repeated observations, timestamps and complete post and image snapshots. Use lossless compression or shared entries to save space. Never cap or truncate the history.
+
+If the evidence cannot establish a safe fix, the user welcomes better diagnostics first and can supply a new log from the affected tab. Explain what remains unknown and what the next capture can distinguish. Proceed with independently supported fixes and include quiet, inexpensive diagnostics to verify each in live use.
+
+For multi-step code reviews, lay out the steps in order and report progress as each finishes.
+
+See [AGENTS.md](AGENTS.md#scope-and-permissions) for permissions, [Debugging](docs/DEBUGGING.md#first-debugging-pass) for interpreting reports and [Architecture](docs/ARCHITECTURE.md#recovery-safeguards) for recovery constraints.

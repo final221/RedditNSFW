@@ -2,60 +2,61 @@
 
 Current: **1.12.0**
 
-RedditNSFW maintains one Reddit/Tampermonkey userscript: Reddit Image Recreation. It attempts native blur removal and reconstructs media when Reddit's own display layer fails.
-
-The maintained source lives under `src/userscripts/`. The unused standalone Auto Unblur script was removed; it remains recoverable from Git history.
+[Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 
 ## Current Scripts
+
 <!-- SCRIPT_SUMMARY_START -->
-- `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Native-first script that auto-attempts direct unblur and only reconstructs media when Reddit still fails to reveal it cleanly.
+- `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Tries Reddit's native reveal first and recovers missing media inside the post.
 <!-- SCRIPT_SUMMARY_END -->
+
+Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.53`. **Copy log** reports the version running in the tab.
+
+## Recovery behavior
+
+Recovery should be seamless. The script keeps media in the original card, leaves native controls and gallery navigation available, and requires no recovery clicks or new tabs.
+
+- **While scrolling**, nearby sharp pictures can start loading early. Marked decorative backdrops are hidden by default. [Tuning](docs/TUNING.md) explains how to change either behavior.
+- **When a post stays empty**, the script can rebuild it from post metadata. Eligible transient failures get one silent retry. A denied request can still leave the card empty.
+- **When a player is present**, Reddit keeps control. Two [specific failures](docs/ARCHITECTURE.md#seamless-inline-playback) can trigger an inline substitute for an empty RedGIFs embed or a failed GIF preview. Provider restrictions and unavailable originals can prevent playback.
+
+## Field Logs
+
+1. Keep the affected post in view. Click **Copy log** at the bottom right **in the affected tab before reloading**. Each tab has its own history.
+2. If copying is blocked, press **Ctrl+C** or **⌘C** in the selected report, or choose **Download log**. The console command `log()` also downloads `reddit-nsfw-log.txt`.
+3. Review the report before sharing. It includes visited pages, post links and media URLs. The script keeps the trace in memory and sends no log automatically.
+
+See [Debugging](docs/DEBUGGING.md#first-debugging-pass) for what to compare across tabs and what a log can establish.
 
 ## Repo Layout
 
-- `src/userscripts/` contains the maintained userscript entry files.
-- `src/script-catalog.js` is the single metadata source for script inventory and doc generation.
-- `build/` contains the repo-local verify, build, commit, and doc-sync entrypoints.
-- `docs/` holds the project docs, including generated script reference output.
-- `Image failure.txt` and `Video Failure.txt` contain preserved HTML failure examples for debugging.
-- [context.md](context.md) holds compact durable repository knowledge and user preferences.
-- [AGENTS.md](AGENTS.md) owns agent workflow and editing rules.
-
-See [Architecture](docs/ARCHITECTURE.md) for implementation flow, [Debugging](docs/DEBUGGING.md) for diagnostics and check coverage, [Tuning](docs/TUNING.md) for settings, and [Scripts](docs/SCRIPTS.md) for the generated script reference.
-
-## Field Logs
-- Reports retain every recorded event and timestamp for the page session, with no history or snapshot-count caps. Complete post/image snapshots are taken on export. Repeated payloads and URLs share complete dictionary entries; event times use exact millisecond offsets from the session's UTC start time.
-- Click the fixed **Copy log** button at the bottom right of Reddit. It stays visible while scrolling and copies diagnostics ready to paste into chat.
-- If clipboard access is blocked, a panel opens with the entire log selected. Press Ctrl+C (or ⌘C), then paste it here. The panel also offers **Download log**.
-- Run `log()` in the browser console on Reddit to download `reddit-nsfw-log.txt`.
-- Both paths combine version/settings/page snapshots, state changes, media recovery failures, scan timing, and native-player diagnostics. All recorded observations and timestamps remain for the full page session, including repeated decisions; identical payloads share storage. Logs stay in memory until a page reload; nothing is uploaded automatically.
-- Shared logs strip known Reddit/Cloudflare challenge parameters from URLs while retaining useful media query parameters. The media snapshot includes every matching post and native image, prioritizing viewport posts.
-- Event details and URLs use lossless references to complete report-local dictionaries; every retained field and timestamp remains, and outer snapshots stay indented, with one complete JSON row per image. Foreground timer lateness and scroll frame gaps help distinguish page stalls from synchronous userscript work. See [Debugging](docs/DEBUGGING.md) for measurement limits.
-- Stable session image IDs link native load/error events with complete image snapshots, distinguishing same-source clones and source changes.
-- Image request timings are retained by a passive Resource Timing observer, including requests whose posts later leave the DOM. Timing coverage and browser-buffer counts appear in the snapshot; unavailable or restricted timing remains explicit.
-- Silent recovery decisions record native ownership and each image's visible/candidate/blur state. Native load/error events link source-observation wait, image viewport, and matching request timings when available.
+| Task | Start here |
+| --- | --- |
+| Find the script, hosts and settings | [Generated inventory](docs/SCRIPTS.md) and [catalog](src/script-catalog.js) |
+| Follow a post from discovery through recovery | [Architecture](docs/ARCHITECTURE.md) |
+| Adjust loading, recovery or diagnostics | [Tuning](docs/TUNING.md) |
+| Interpret reports or check a change | [Debugging](docs/DEBUGGING.md) |
+| Review historical HTML examples | [Image failure](Image%20failure.txt) and [Video failure](Video%20Failure.txt) |
+| Work on the repository | [Agent workflow](AGENTS.md) and [preferences](context.md) |
 
 ## Workflow
 
-- Run `BUMP=patch|minor|major|none npm run agent:verify`.
-- Run `COMMIT_MSG="..." npm run agent:commit` after verify succeeds.
-- Use `BUMP=none` for local-only verification when you do not want a version or changelog bump.
-- Keep docs in sync with code changes in the same change set.
+Run from the Git checkout with Node.js and npm. For a documentation-only change, use PowerShell as follows. For a release, choose the [release increment](AGENTS.md#releases) first.
 
-Run these commands from the repository's Git checkout. `agent:verify` runs doc sync, userscript checks, build/version handling, extra sync checks, and `git status -sb`. See [AGENTS.md](AGENTS.md) for the full workflow and release policy.
+```powershell
+$env:BUMP = 'none'
+npm.cmd run agent:verify
+```
+
+Verification regenerates the README summary and script inventory, runs [the checks](docs/DEBUGGING.md#repository-checks), synchronizes versions, checks generated output and shows Git status. `none` keeps the version and changelog unchanged. Without a valid override the verification build defaults to `patch`.
+
+After verification succeeds, review the diff and outgoing history. The helper below stages all tracked edits and selected files and directories, **commits and pushes**. Use it only for [ordinary project changes](AGENTS.md#project-changes) ready for publication.
+
+```powershell
+$env:COMMIT_MSG = 'Describe the verified change'
+npm.cmd run agent:commit
+```
 
 ## Hosting
-- GitHub account: `final221`
-- Default repo target: `git@github.com:final221/RedditNSFW.git`
-- Default branch: `main`
 
-## Recovery behavior
-Media recovery should be seamless. Image Recreation 1.53 restores content automatically in the original media area without recovery buttons, loading overlays, clicks or new tabs. Keep native controls, gallery navigation, and **Copy log** available.
-
-When a recognized RedGIFs embed stays empty, the script loads the validated player address inline. When Reddit's MP4 preview of a GIF fails with no playback, it tries the inferred original GIF in place. Both require matching visible evidence at least 1.2 seconds apart. A returning native player takes priority. The provider may restrict playback or the original may be unavailable.
-
-Ordinary reconstruction waits until the post comes within 1000px of the viewport, then uses the 1.2-second fallback delay. Nearby sharp native images can load early without changing their sources. Transient failures qualify for one silent retry. A denied request stops without a prompt. See [Debugging](docs/DEBUGGING.md#inline-playback-and-background-requests) for the evidence and limitations.
-
-Image Recreation records visibility changes and the structure of accessible embed content when a post opens in a background tab. It hides Reddit's marked decorative backdrops by default. To restore them, see [Tuning](docs/TUNING.md). It checks for a usable picture in the same post's lightbox before retrying and discards obsolete work when a card is reused. If an embed stays black, use **Copy log** in the affected tab while it is still black. The [embed diagnostics](docs/DEBUGGING.md#black-embeds-and-gifs) show which players are accessible and whether playback advances. Native players retain priority.
-
-Image Recreation supports advertised previews on Reddit's `cf.preview.redd.it` CDN and accepts `crop=smart` when advertised and loaded aspect ratios match. Reports include viewport positions at fallback timer firing, source selection, and load completion, plus native image handoff checks over two frames and after 250ms. They explain rejected preview candidates and native handoff layout changes, and identical image observations retain their timestamps. It preserves pending fallback deadlines across rescans and uses sharp, display-sized previews for reconstructed single images, accounting for screen pixel density and Reddit height caps. Failed previews retry the original image. Image ownership requires a currently usable native image. No additional wait follows a previously usable image disappearing. Timer and recovery traces retain the last usable image's ID, source, age, connection/host membership, source match, readiness, and rendered size, with matching image errors marked. The Copy log report includes the selected source, target dimensions, fallback wait, fetch time, preload time, and build time. It retains native video and embed playback priority, cancels obsolete fallback attempts after fetch/preload, checks native image visibility and readiness, retries failed post JSON requests, preserves query parameters when probing video variants, and times out stalled image preloads.
+[final221/RedditNSFW](https://github.com/final221/RedditNSFW) uses SSH origin `git@github.com:final221/RedditNSFW.git` and branch `main`.
