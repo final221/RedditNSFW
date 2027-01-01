@@ -240,6 +240,11 @@ export function summarizeHistory(entries, history, start, snapshot) {
         lines.push('Blurred main without recognized posts | ' + (main
             ? main.commentLinks + ' links to comments, ' + main.loadedImages + '/' + main.images + ' images loaded'
             : 'No content counts in this capture'));
+        const feed = snapshot.feedRecovery;
+        if (feed?.atExport && feed.lastCheck) {
+            lines.push('Feed recovery ' + feed.phase + ' | ' + feed.lastCheck.trigger + ' check: ' +
+                feed.lastCheck.reason + ', at export: ' + feed.atExport);
+        }
     }
     const polls = snapshot?.integrityWork;
     if (polls) lines.push('Integrity passes | ' + polls.passes + ' total, ' + polls.active +

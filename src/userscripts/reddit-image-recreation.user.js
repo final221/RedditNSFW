@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.60
+// @version      1.61
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.60";
+  var SCRIPT_VERSION = "1.61";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -337,6 +337,10 @@
     if (page?.posts === 0 && page.articles === 0 && page.mediaSlots === 0 && page.allBlurWrappers === 0 && page.blur.some((item) => item.sample === "main" && item.tag === page.main && item.filter)) {
       const main = page.blurredMain;
       lines.push("Blurred main without recognized posts | " + (main ? main.commentLinks + " links to comments, " + main.loadedImages + "/" + main.images + " images loaded" : "No content counts in this capture"));
+      const feed = snapshot.feedRecovery;
+      if (feed?.atExport && feed.lastCheck) {
+        lines.push("Feed recovery " + feed.phase + " | " + feed.lastCheck.trigger + " check: " + feed.lastCheck.reason + ", at export: " + feed.atExport);
+      }
     }
     const polls = snapshot?.integrityWork;
     if (polls) lines.push("Integrity passes | " + polls.passes + " total, " + polls.active + " with tracked actions, " + polls.repairs + " with repairs");
@@ -2548,14 +2552,27 @@
   function hasBlur(value) {
     return /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
   }
-  function emptyFeedMain() {
-    if (document.readyState !== "complete" || !document.body || document.body.closest("[inert]")) return null;
+  function inspectFeedMain() {
+    if (document.readyState !== "complete" || !document.body) return { reason: "loading" };
+    if (document.body.closest("[inert]")) return { reason: "inert-body" };
     const main = document.querySelector('main, [role="main"]');
-    if (!main?.closest("[inert]") || main.closest('[aria-busy="true"]')) return null;
-    if (window.performance?.getEntriesByType?.("navigation")[0]?.responseStatus >= 400) return null;
-    if (main.querySelector("a[href], img, video, iframe, canvas, object, embed, form, button") || document.querySelector('shreddit-post, article, [slot="post-media-container"], shreddit-blurred-container, ' + DIALOG_SELECTOR + ', shreddit-content-gate, shreddit-async-loader[aria-busy="true"], iframe[src*="captcha" i]')) return null;
+    if (!main) return { reason: "no-main" };
+    if (!main.closest("[inert]")) return { reason: "interactive-main" };
+    if (main.closest('[aria-busy="true"]') || main.querySelector('shreddit-async-loader[aria-busy="true"]'))
+      return { reason: "busy-main" };
+    if (window.performance?.getEntriesByType?.("navigation")[0]?.responseStatus >= 400)
+      return { reason: "document-error" };
+    if (document.querySelector(DIALOG_SELECTOR)) return { reason: "dialog" };
+    if (document.querySelector('shreddit-content-gate, iframe[src*="captcha" i]')) return { reason: "gate" };
+    const content = main.querySelector("a[href], img, video, iframe, canvas, object, embed, form");
+    if (content) return { reason: "main-" + content.localName };
+    if (document.querySelector('shreddit-post, article, [slot="post-media-container"], shreddit-blurred-container'))
+      return { reason: "native-feed" };
     const style = getComputedStyle(main);
-    return style.pointerEvents === "none" && hasBlur(style.filter) && style.visibility === "visible" && main.getClientRects().length ? main : null;
+    if (style.pointerEvents !== "none") return { reason: "pointer-enabled" };
+    if (!hasBlur(style.filter)) return { reason: "no-blur" };
+    if (style.visibility !== "visible" || !main.getClientRects().length) return { reason: "hidden-main" };
+    return { reason: "eligible", main };
   }
 
   // src/diagnostics/snapshot.mjs
@@ -3657,6 +3674,7 @@
 
   // src/recovery/feed.mjs
   var current;
+  var lastCheck;
   function listingRoute(href) {
     const url = new URL(href);
     const match = url.pathname.match(/^\/r\/([a-z0-9_]+)(?:\/(hot|new|rising|top|controversial))?\/?$/i);
@@ -3676,8 +3694,12 @@
     return { phase, status, pages, posts: ids.size, mounted: !!view?.host.isConnected };
   }
   function feedSnapshot() {
-    const status = feedStatus();
-    if (status?.mounted) status.cards = current.view.snapshot();
+    const status = feedStatus() || { phase: "idle" };
+    status.lastCheck = lastCheck;
+    if (status.phase === "idle" || status.phase === "waiting") {
+      status.atExport = eligibility(0).reason;
+    }
+    if (status.mounted) status.cards = current.view.snapshot();
     return status;
   }
   function report(state, phase) {
@@ -3685,6 +3707,7 @@
     recordDebug("feed-recovery", feedStatus());
   }
   function retire(state, reason) {
+    clearTimeout(state.confirmation);
     state.request?.abort();
     state.view?.remove();
     state.view = null;
@@ -3692,7 +3715,7 @@
     state.main = null;
   }
   function stillEmpty(state) {
-    return current === state && location.href === state.href && state.main?.isConnected && state.main === emptyFeedMain() && (!state.view || state.view.host.isConnected);
+    return current === state && location.href === state.href && state.main?.isConnected && state.main === inspectFeedMain().main && (!state.view || state.view.host.isConnected);
   }
   function validPosts(state, json) {
     if (json?.kind !== "Listing" || !Array.isArray(json.data?.children)) return [];
@@ -3764,8 +3787,23 @@
       state.request = null;
     }
   }
-  function checkFeed(matches = 0) {
-    if (window.top !== window) return;
+  function eligibility(matches) {
+    if (window.top !== window.self) return { reason: "frame" };
+    if (matches) return { reason: "native-feed" };
+    if (document.hidden) return { reason: "hidden-tab" };
+    const route = listingRoute(location.href);
+    if (!route) return { reason: "unsupported-route" };
+    return { route, ...inspectFeedMain() };
+  }
+  function scheduleConfirmation(state) {
+    const remaining = CONFIG.fallbackDelayMs - (nowMs() - state.since);
+    state.confirmation = setTimeout(() => {
+      if (current !== state || state.phase !== "waiting") return;
+      state.confirmation = null;
+      measureScan("feed-confirmation", () => checkFeed(0, "confirmation"));
+    }, Math.ceil(remaining));
+  }
+  function checkFeed(matches = 0, trigger = "scan") {
     if (current && current.href !== location.href) {
       if (current.main) retire(current, "navigation");
       current = null;
@@ -3774,8 +3812,11 @@
       if ((current.view || current.request) && current.main && !stillEmpty(current)) retire(current, "superseded");
       return;
     }
-    const route = !matches && !document.hidden && listingRoute(location.href);
-    const main = route && emptyFeedMain();
+    const { route, main, reason } = eligibility(matches);
+    lastCheck = { trigger, reason, atMs: Math.round(nowMs()) };
+    if (route && !main && reason !== "interactive-main" && reason !== "no-main")
+      recordDebug("feed-check", lastCheck);
+    if (current && current.main !== main) clearTimeout(current.confirmation);
     if (!main) {
       current = null;
       return;
@@ -3792,10 +3833,12 @@
         status: null
       };
       report(current, "waiting");
+      scheduleConfirmation(current);
     } else if (nowMs() - current.since >= CONFIG.fallbackDelayMs) {
+      clearTimeout(current.confirmation);
       noteIntegrity("feedRequest");
       void loadPage(current);
-    }
+    } else if (current.confirmation == null) scheduleConfirmation(current);
   }
 
   // src/page.mjs
@@ -3817,7 +3860,7 @@
         }, root);
       }
       blurred.forEach(processBlurredContainer);
-      if (root === document) checkFeed(blurred.length);
+      if (root === document) checkFeed(blurred.length, reason);
     });
   }
   var mo = new MutationObserver((mutations) => measureScan("mutation", () => {
@@ -3858,7 +3901,10 @@
     scan(document, "startup");
     performanceDiagnostics.start();
     document.addEventListener("visibilitychange", handleEmbedVisibility);
-    document.addEventListener("visibilitychange", () => checkFeed());
+    document.addEventListener("visibilitychange", () => checkFeed(0, "visibility"));
+    if (document.readyState !== "complete") {
+      window.addEventListener("load", () => measureScan("feed-load", () => checkFeed(0, "load")), { once: true });
+    }
     document.addEventListener("load", handleNativeImageEvent, true);
     document.addEventListener("error", handleNativeImageEvent, true);
     if (document.body) {

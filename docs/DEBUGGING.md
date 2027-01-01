@@ -75,6 +75,8 @@ Compare `resourceTiming.bufferedStatuses` between loads. It groups script and da
 
 ### Recovered feed
 
+From 1.61, `feedRecovery.lastCheck` gives the trigger, reason and performance clock time of the last check before a request. During `idle` or `waiting`, `atExport` reevaluates eligibility without starting recovery. A change from `loading` to `eligible` means the document became ready between observations. Check `busy-main`, `main-form`, `dialog` or `gate` before diagnosing a network problem. A null value in 1.60 gives no reason for the missing attempt.
+
 On 1.60 and later, look for `feed-recovery` in the summary and timeline. `waiting` means the main area matched once. `request` starts a listing read. `shown` counts appended pages and posts. `pageState` still describes Reddit's underlying document, so its counts may remain zero. Check `feedRecovery.mounted` and `feedRecovery.cards` for the separate feed and media states. `feed-media-failed` leaves a discussion link.
 
 An `unavailable`, `timeout`, `non-json` or `no-matching-posts` result stops the read. Check the listing status separately from the document status. `superseded` means the target no longer qualified. `dismissed` and `navigation` record other reasons for teardown. No reload is needed to copy the full trace.

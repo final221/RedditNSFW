@@ -22,7 +22,7 @@ Tampermonkey runs the script at `document-idle` on `https://www.reddit.com/*` an
 
 ### Empty subreddit feeds
 
-On a single subreddit listing, the [page check](../src/native/page.mjs) looks for a complete document with a blurred, inert main area that ignores pointer events. Native posts, media, links inside the main area, busy state or a detected dialog disqualify it. This path is independent of per-card reveal and reconstruction.
+On a single subreddit listing, the [page check](../src/native/page.mjs) looks for a complete document with a blurred, inert main area that ignores pointer events. Native posts, media, forms or links inside the main area, a busy main area or ancestor, a busy loader within it, a detected gate or a dialog disqualify it. An inert button or an unrelated busy widget elsewhere on the page cannot veto recovery. This path is independent of per-card reveal and reconstruction.
 
 The [feed coordinator](../src/recovery/feed.mjs) confirms the same element and URL on two visible checks. It requests the same origin's subreddit listing with the current session, selected sort and time range. It sends no page referrer or challenge parameters. It rejects redirects, failed responses and non-JSON pages. It rechecks the target before displaying matching posts. Navigation, loss of eligibility or dismissal retires the view and cancels pending listing work.
 

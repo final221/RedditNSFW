@@ -34,7 +34,7 @@ function scan(root = document, reason = 'scan') {
             }, root);
         }
         blurred.forEach(processBlurredContainer);
-        if (root === document) checkFeed(blurred.length);
+        if (root === document) checkFeed(blurred.length, reason);
     });
 }
 
@@ -77,7 +77,10 @@ function start() {
     scan(document, 'startup');
     performanceDiagnostics.start();
     document.addEventListener('visibilitychange', handleEmbedVisibility);
-    document.addEventListener('visibilitychange', () => checkFeed());
+    document.addEventListener('visibilitychange', () => checkFeed(0, 'visibility'));
+    if (document.readyState !== 'complete') {
+        window.addEventListener('load', () => measureScan('feed-load', () => checkFeed(0, 'load')), { once: true });
+    }
     document.addEventListener('load', handleNativeImageEvent, true);
     document.addEventListener('error', handleNativeImageEvent, true);
 

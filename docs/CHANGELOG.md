@@ -1,4 +1,21 @@
 # Changelog
+## 1.20.0 - 2027-01-01T16:38:49.055Z
+Previous: 1.19.0
+Previous published commit: 5d8560ffb2f8
+- Start empty feed recovery after page load and explain blocked attempts
+
+Recent history before this release:
+- Recover empty blurred subreddit feeds in the same tab when Reddit returns a usable listing
+- Flag blurred feeds with no recognized posts and report content counts and buffered response codes
+- Add page structure and blur diagnostics to copied and downloaded reports
+- Start empty RedGIFs recovery on visibility and layout changes while preserving the native playback delay
+- Add private SQLite diagnostic history and bundle modular userscript sources with esbuild
+- Summarize diagnostic reports, compress complete timelines and measure polling and backdrop use
+- Harden media recovery, measure session costs and guard public releases
+- Remove unused artifact build hook and skip message
+- Trim repeated workflow guidance and focus debugging on visible media
+- Align repository guides with recovery behavior, settings and workflow
+
 ## 1.19.0 - 2027-01-01T16:31:59.167Z
 Previous: 1.18.0
 Previous published commit: 497a27eb6665

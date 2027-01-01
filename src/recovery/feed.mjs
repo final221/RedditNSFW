@@ -1,10 +1,11 @@
 import { CONFIG } from '../config.mjs';
 import { nowMs, recordDebug } from '../diagnostics/reporter.mjs';
-import { noteIntegrity } from '../diagnostics/performance.mjs';
-import { emptyFeedMain } from '../native/page.mjs';
+import { measureScan, noteIntegrity } from '../diagnostics/performance.mjs';
+import { inspectFeedMain } from '../native/page.mjs';
 import { createFeedView } from '../render/feed.mjs';
 
 let current;
+let lastCheck;
 
 export function listingRoute(href) {
     const url = new URL(href);
@@ -27,8 +28,12 @@ function feedStatus() {
 }
 
 export function feedSnapshot() {
-    const status = feedStatus();
-    if (status?.mounted) status.cards = current.view.snapshot();
+    const status = feedStatus() || { phase: 'idle' };
+    status.lastCheck = lastCheck;
+    if (status.phase === 'idle' || status.phase === 'waiting') {
+        status.atExport = eligibility(0).reason;
+    }
+    if (status.mounted) status.cards = current.view.snapshot();
     return status;
 }
 
@@ -38,6 +43,7 @@ function report(state, phase) {
 }
 
 function retire(state, reason) {
+    clearTimeout(state.confirmation);
     state.request?.abort();
     state.view?.remove();
     state.view = null;
@@ -47,7 +53,7 @@ function retire(state, reason) {
 
 function stillEmpty(state) {
     return current === state && location.href === state.href && state.main?.isConnected &&
-        state.main === emptyFeedMain() && (!state.view || state.view.host.isConnected);
+        state.main === inspectFeedMain().main && (!state.view || state.view.host.isConnected);
 }
 
 function validPosts(state, json) {
@@ -122,9 +128,27 @@ async function loadPage(state) {
     }
 }
 
-// Use existing document scans. A stopped request cannot restart on each scan.
-export function checkFeed(matches = 0) {
-    if (window.top !== window) return;
+function eligibility(matches) {
+    if (window.top !== window.self) return { reason: 'frame' };
+    if (matches) return { reason: 'native-feed' };
+    if (document.hidden) return { reason: 'hidden-tab' };
+    const route = listingRoute(location.href);
+    if (!route) return { reason: 'unsupported-route' };
+    return { route, ...inspectFeedMain() };
+}
+
+// Only a qualifying main gets a one-shot confirmation. Earlier scans must
+// neither postpone it nor let an obsolete timer act on another target.
+function scheduleConfirmation(state) {
+    const remaining = CONFIG.fallbackDelayMs - (nowMs() - state.since);
+    state.confirmation = setTimeout(() => {
+        if (current !== state || state.phase !== 'waiting') return;
+        state.confirmation = null;
+        measureScan('feed-confirmation', () => checkFeed(0, 'confirmation'));
+    }, Math.ceil(remaining));
+}
+
+export function checkFeed(matches = 0, trigger = 'scan') {
     if (current && current.href !== location.href) {
         if (current.main) retire(current, 'navigation');
         current = null;
@@ -133,8 +157,11 @@ export function checkFeed(matches = 0) {
         if ((current.view || current.request) && current.main && !stillEmpty(current)) retire(current, 'superseded');
         return;
     }
-    const route = !matches && !document.hidden && listingRoute(location.href);
-    const main = route && emptyFeedMain();
+    const { route, main, reason } = eligibility(matches);
+    lastCheck = { trigger, reason, atMs: Math.round(nowMs()) };
+    if (route && !main && reason !== 'interactive-main' && reason !== 'no-main')
+        recordDebug('feed-check', lastCheck);
+    if (current && current.main !== main) clearTimeout(current.confirmation);
     if (!main) {
         current = null;
         return;
@@ -143,8 +170,10 @@ export function checkFeed(matches = 0) {
         current = { ...route, href: location.href, main, since: nowMs(), pages: 0,
             ids: new Set(), cursors: new Set(), status: null };
         report(current, 'waiting');
+        scheduleConfirmation(current);
     } else if (nowMs() - current.since >= CONFIG.fallbackDelayMs) {
+        clearTimeout(current.confirmation);
         noteIntegrity('feedRequest');
         void loadPage(current);
-    }
+    } else if (current.confirmation == null) scheduleConfirmation(current);
 }

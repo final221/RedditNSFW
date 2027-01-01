@@ -119,6 +119,7 @@ async function checkRecovery(log) {
     dialog.showModal();
     go('/r/demo/');
     await wait(3200);
+    check(state()?.lastCheck?.reason === 'dialog', 'unexplained dialog block');
     dialog.remove();
     main.append(document.createElement('article'));
     await wait(3200);
@@ -127,10 +128,27 @@ async function checkRecovery(log) {
     await wait(3200);
     check(!calls.length, 'recovery touched an ordinary page or prompt');
     main.inert = true;
+    // Neither an inert placeholder button nor a busy widget outside the feed
+    // is an interactive exit from the empty main area.
+    const widget = document.createElement('shreddit-async-loader');
+    widget.setAttribute('aria-busy', 'true');
+    main.append(widget);
+    await wait(1600);
+    check(state().lastCheck.reason === 'busy-main', 'busy state inside main ignored');
+    document.body.append(widget);
+    check(state().atExport === 'eligible' && !calls.length, 'export should inspect without triggering recovery');
+    const gate = document.createElement('shreddit-content-gate');
+    document.body.append(gate);
+    await wait(1700);
+    check(state().lastCheck.reason === 'gate' && !calls.length, 'content gate ignored');
+    gate.remove();
+    main.append(document.createElement('button'));
     go('/r/demo/top/?t=week&jsc_token=PRIVATE_TEST');
     await wait(1100);
     check(!calls.length, 'no confirmation delay');
-    await wait(3400);
+    await wait(950);
+    check(state()?.phase === 'shown', 'missed empty shell with inert controls');
+    widget.remove();
     check(calls.length === 1 && calls[0].url === location.origin + '/r/demo/top/.json?raw_json=1&t=week',
         'unexpected listing request ' + calls.length);
     check(calls[0].options.redirect === 'error' && calls[0].options.credentials === 'same-origin', 'request scope');
@@ -189,6 +207,15 @@ async function checkRecovery(log) {
     go('/r/demo/');
     await wait(3400);
     check(!view() && state().phase === 'superseded', 'covered native content during response');
+    main.replaceChildren();
+    go('/r/demo/new/');
+    await wait(700);
+    check(state()?.phase === 'waiting', 'no confirmation pending');
+    main.append(document.createElement('form'));
+    const before = calls.length;
+    await wait(1700);
+    check(calls.length === before && state()?.lastCheck?.reason === 'main-form', 'confirmation ignored a form');
+    check(log.format().includes('check: main-form, at export: main-form'), 'missing reason in summary');
     check(log.format().includes('feed recovery shown (HTTP 200)'), 'missing recovery evidence');
 }
 window.addEventListener('load', async () => {
@@ -197,6 +224,8 @@ window.addEventListener('load', async () => {
         const wrapper = card.querySelector('shreddit-blurred-container');
         const layer = () => card.querySelector('.tm-unblur-media-layer');
         const log = window.__redditNSFWLogReporter;
+        await wait(0);
+        check(log.snapshots['image-recreation']().feedRecovery.lastCheck.trigger === 'load', 'missing load recheck');
         const events = name => log.entries.filter(entry => entry.event === name).map(entry => JSON.parse(entry.details));
         check(!wrapper.hasAttribute('blurred') && document.querySelector('#tm-reddit-nsfw-log-control'), 'startup');
         await wait(2000);
