@@ -165,7 +165,9 @@ function diagnosticSignal(event, data, promotions) {
             break;
         case 'feed-recovery': return 'feed recovery ' + data.phase + (data.status ? ' (HTTP ' + data.status + ')' : '');
         case 'feed-denial': return 'listing 403 / ' + data.format + ' / ' +
-            (data.sample === 'unavailable' ? 'sample unavailable' : data.hints.join(', ') || 'no recognized wording');
+            (data.sample === 'unavailable' ? 'sample unavailable' : data.hints.join(', ') || 'no recognized wording') +
+            (data.sample === 'prefix' ? ' (prefix only)' : '') +
+            (data.retryAfterSeconds != null ? ' / Retry-After ' + data.retryAfterSeconds + 's' : '');
         case 'feed-prompts': return 'prompt check at ' + data.stage + ' / ' + promptSummary(data);
         case 'feed-media-failed': return 'feed media unavailable';
         case 'fallback-build-success': return 'replacement installed';
@@ -246,7 +248,16 @@ export function summarizeHistory(entries, history, start, snapshot) {
     const offset = index => Date.parse(entries[index].timestamp) - start;
     const lines = ['Diagnostic summary', 'Observed counts and first/last offsets in ms. Samples do not prove playback.'];
     const page = snapshot?.pageState;
-    if (page?.prompts) lines.push('Prompt check at export | ' + promptSummary(page.prompts));
+    if (page?.prompts) {
+        lines.push('Prompt check at export | ' + promptSummary(page.prompts));
+        for (const item of page.prompts.candidates || []) {
+            if (item.composedControls == null) continue;
+            const clues = [...new Set([...item.context, ...item.hints])];
+            lines.push('  Candidate ' + item.id + ' | ' + item.kind + ', ' + (item.block || 'layout box present') +
+                ', controls ' + item.composedControls + (item.hasText ? ', wording present' : ', no wording') +
+                (clues.length ? ' | ' + clues.join(', ') : ''));
+        }
+    }
     if (page) lines.push('Page at export | ' + page.posts + ' posts, ' + snapshot.matchingContainers +
         ' NSFW wrappers, ' + page.dialogs + ' dialog candidates, ' + page.blur.length +
         ' sampled blur sources, challenge parameters ' + (page.challengeParams ? 'present' : 'absent'));

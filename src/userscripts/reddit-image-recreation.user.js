@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.62
+// @version      1.63
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.62";
+  var SCRIPT_VERSION = "1.63";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -253,7 +253,7 @@
       case "feed-recovery":
         return "feed recovery " + data.phase + (data.status ? " (HTTP " + data.status + ")" : "");
       case "feed-denial":
-        return "listing 403 / " + data.format + " / " + (data.sample === "unavailable" ? "sample unavailable" : data.hints.join(", ") || "no recognized wording");
+        return "listing 403 / " + data.format + " / " + (data.sample === "unavailable" ? "sample unavailable" : data.hints.join(", ") || "no recognized wording") + (data.sample === "prefix" ? " (prefix only)" : "") + (data.retryAfterSeconds != null ? " / Retry-After " + data.retryAfterSeconds + "s" : "");
       case "feed-prompts":
         return "prompt check at " + data.stage + " / " + promptSummary(data);
       case "feed-media-failed":
@@ -346,7 +346,14 @@
     const offset = (index) => Date.parse(entries[index].timestamp) - start2;
     const lines = ["Diagnostic summary", "Observed counts and first/last offsets in ms. Samples do not prove playback."];
     const page = snapshot?.pageState;
-    if (page?.prompts) lines.push("Prompt check at export | " + promptSummary(page.prompts));
+    if (page?.prompts) {
+      lines.push("Prompt check at export | " + promptSummary(page.prompts));
+      for (const item of page.prompts.candidates || []) {
+        if (item.composedControls == null) continue;
+        const clues = [.../* @__PURE__ */ new Set([...item.context, ...item.hints])];
+        lines.push("  Candidate " + item.id + " | " + item.kind + ", " + (item.block || "layout box present") + ", controls " + item.composedControls + (item.hasText ? ", wording present" : ", no wording") + (clues.length ? " | " + clues.join(", ") : ""));
+      }
+    }
     if (page) lines.push("Page at export | " + page.posts + " posts, " + snapshot.matchingContainers + " NSFW wrappers, " + page.dialogs + " dialog candidates, " + page.blur.length + " sampled blur sources, challenge parameters " + (page.challengeParams ? "present" : "absent"));
     if (page?.posts === 0 && page.articles === 0 && page.mediaSlots === 0 && page.allBlurWrappers === 0 && page.blur.some((item) => item.sample === "main" && item.tag === page.main && item.filter)) {
       const main = page.blurredMain;
@@ -2596,7 +2603,7 @@
     if (node.localName === "dialog") return "dialog";
     if (node.matches(DIALOG_SELECTOR)) return "aria-dialog";
     const name = node.localName;
-    if (/^(shreddit|faceplate|reddit)-/.test(name)) {
+    if (/^(shreddit|faceplate|reddit|xpromo)-/.test(name)) {
       if (/nsfw|mature|adult|age-(gate|check|verif)/.test(name)) return "maturity-component";
       if (/login|log-in|sign-in|auth-modal/.test(name)) return "login-component";
       if (/dialog|modal|interstitial|content-gate|blocking-prompt/.test(name)) return "prompt-component";
@@ -2608,6 +2615,58 @@
   }
   function parentOf(node) {
     return node.assignedSlot || node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+  }
+  function contextOf(node) {
+    const context = /* @__PURE__ */ new Set();
+    for (let part = node; part; part = parentOf(part)) {
+      const tag = part.localName;
+      if (part.matches('header, [role="banner"]')) context.add("header");
+      if (part.matches('nav, [role="navigation"]')) context.add("navigation");
+      if (part.matches('main, [role="main"]')) context.add("main");
+      if (part.matches('[slot="post-media-container"], article, shreddit-post')) context.add("post");
+      if (part.matches('[role="search"]') || /search/.test(tag)) context.add("search");
+      if (part.matches('[role="menu"]') || /menu|dropdown/.test(tag)) context.add("menu");
+      if (/nsfw|mature|adult|age-(gate|check|verif)/.test(tag)) context.add("maturity");
+      if (/login|log-in|sign-in|auth-modal/.test(tag)) context.add("login");
+      if (/cookie|consent/.test(tag)) context.add("consent");
+    }
+    return [...context];
+  }
+  var wording = {
+    "age-check": /over (?:the age of )?18|18\+|at least 18|(?:confirm|verify) your age|mature content|volljährig|mindestens 18|alter bestätigen/i,
+    login: /\blog ?in\b|\bsign ?in\b|anmelden|einloggen/i,
+    "open-app": /open (?:in |the )?app|in der app öffnen/i,
+    consent: /cookie preferences|accept all cookies|alle cookies akzeptieren/i,
+    verification: /verify (?:that )?you(?:'re| are) human|captcha/i
+  };
+  function composedContent(node, controls) {
+    const stack = [node];
+    let composedControls = 0, assignedSlots = 0;
+    const words = [];
+    while (stack.length) {
+      const part = stack.pop();
+      if (part.nodeType === Node.TEXT_NODE) {
+        if (part.data.trim()) words.push(part.data);
+        continue;
+      }
+      if (part.nodeType !== Node.ELEMENT_NODE) continue;
+      if (part !== node && part.matches(controls)) composedControls++;
+      if (part.matches("script, style, template, input, textarea, select, [contenteditable], article, shreddit-post")) continue;
+      const label = part.getAttribute("aria-label");
+      if (label) words.push(label);
+      let children = (part.shadowRoot || part).childNodes;
+      if (part.localName === "slot" && part.assignedNodes) {
+        const assigned = part.assignedNodes();
+        if (assigned.length) {
+          children = assigned;
+          assignedSlots++;
+        }
+      }
+      for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    }
+    const text = words.join(" ").replace(/\s+/g, " ");
+    const hints = Object.keys(wording).filter((key) => wording[key].test(text));
+    return { composedControls, assignedSlots, hasText: !!text.trim(), hints };
   }
   function centerHit(node, x, y) {
     let known = true;
@@ -2632,6 +2691,8 @@
       depth,
       defined: node.matches(":defined"),
       openRoot: !!node.shadowRoot,
+      context: contextOf(node),
+      ...composedContent(node, controls),
       controls: node.querySelectorAll(controls).length + (node.shadowRoot?.querySelectorAll(controls).length || 0),
       width: Math.round(rect.width),
       height: Math.round(rect.height),
@@ -3785,7 +3846,7 @@
 
   // src/diagnostics/denial.mjs
   var patterns = {
-    "network-block": /blocked by network security|network has been blocked|blocked your request/i,
+    "network-block": /blocked by network security|network has been blocked|blocked your request|blocked due to a network policy/i,
     "login": /log ?in to (?:continue|proceed)|log ?in to your reddit account|sign ?in required|login_required/i,
     "age-check": /confirm your age|verify your age|age verification|over 18|mature content/i,
     "verification": /captcha|verify (?:that )?you(?:'re| are) human|js_challenge/i,
@@ -3801,9 +3862,11 @@
       if (mime === "text/html") result.format = "html";
       if (mime === "text/plain") result.format = "text";
       result.retryAfter = response.headers.has("retry-after");
+      const delay = response.headers.get("retry-after");
+      if (/^\d{1,9}$/.test(delay)) result.retryAfterSeconds = Number(delay);
       if (result.format === "other" || !response.body) return result;
       reader = response.body.getReader();
-      const bytes = new Uint8Array(16384);
+      const bytes = new Uint8Array((result.format === "html" ? 256 : 16) * 1024);
       let size = 0;
       while (size < bytes.length) {
         const { done, value } = await reader.read();
@@ -3813,7 +3876,11 @@
         size += part.length;
       }
       result.sample = size === bytes.length ? "prefix" : size ? "complete" : "empty";
-      const text = new TextDecoder().decode(bytes.subarray(0, size));
+      let text = new TextDecoder().decode(bytes.subarray(0, size));
+      if (result.format === "html") {
+        result.bodySeen = /<body(?:\s|>)/i.test(text);
+        text = text.replace(/<[^<>]{1,1024}>|&nbsp;|&#160;/gi, " ").replace(/\s+/g, " ");
+      }
       for (const [label, pattern] of Object.entries(patterns)) {
         if (pattern.test(text)) result.hints.push(label);
       }

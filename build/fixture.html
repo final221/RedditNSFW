@@ -183,14 +183,16 @@ async function checkRecovery(log) {
     check(hidden?.openRoots === 2 && hidden.candidates.length === 1, 'missed nested prompt or counted script UI');
     check(hidden.candidates[0].depth === 2 && hidden.candidates[0].block === 'hidden' &&
         hidden.candidates[0].ancestor && hidden.candidates[0].controls === 2, 'missing ancestor evidence');
-    reply = () => new Response('<title>Blocked by network security</title>PRIVATE_DENIAL', {
+    reply = () => new Response('<html><head><style>' + ' '.repeat(19000) +
+        '</style></head><body>Blocked by <strong>network security</strong> PRIVATE_DENIAL</body></html>', {
         status:403, headers:{'Content-Type':'text/html', 'Retry-After':'12'}
     });
     go('/r/demo/new/');
     await wait(5200);
     check(!view() && calls.length === 3 && state().status === 403 && state().phase === 'unavailable', 'denial loop');
     check(shell.hidden && modal.isConnected && state().denial?.format === 'html' &&
-        state().denial.hints.includes('network-block') && state().denial.retryAfter, 'denial diagnostics');
+        state().denial.hints.includes('network-block') && state().denial.retryAfterSeconds === 12 &&
+        state().denial.bodySeen && state().denial.sample === 'complete', 'denial diagnostics after long HTML head');
     shell.hidden = false;
     modal.style.cssText = 'position:fixed;inset:30px;background:white';
     const visible = prompts().candidates[0];
@@ -219,6 +221,7 @@ async function checkRecovery(log) {
     check(sample.candidates.length === 1 && sample.candidates[0].kind === 'maturity-component' &&
         !sample.candidates[0].defined && !sample.candidates[0].openRoot, 'missed opaque component host');
     marker.remove();
+    checkPromptSlots(prompts, log);
     let finish;
     reply = () => new Promise(resolve => { finish = resolve; });
     go('/r/demo/hot/');
@@ -263,6 +266,43 @@ async function checkRecovery(log) {
     check(calls.length === before && state()?.lastCheck?.reason === 'main-form', 'confirmation ignored a form');
     check(log.format().includes('check: main-form, at export: main-form'), 'missing reason in summary');
     check(log.format().includes('feed recovery shown (HTTP 200)'), 'missing recovery evidence');
+}
+function checkPromptSlots(prompts, log) {
+    const menu = document.createElement('faceplate-dropdown-menu');
+    menu.attachShadow({mode:'open'}).innerHTML = '<div role="dialog" hidden><slot></slot></div>';
+    const gate = document.createElement('xpromo-nsfw-blocking-container');
+    gate.style.display = 'none';
+    const root = gate.attachShadow({mode:'open'});
+    root.innerHTML = '<div role="dialog"><slot name="content"></slot></div>';
+    const content = document.createElement('div');
+    content.slot = 'content';
+    content.innerHTML = '<p>Confirm you are over 18 PRIVATE_WORDS</p><button>Log in</button>' +
+        '<textarea>PRIVATE_INPUT</textarea>';
+    const action = document.createElement('div');
+    action.attachShadow({mode:'open'}).innerHTML = '<button>Continue</button>';
+    content.append(action);
+    gate.append(content);
+    document.body.append(menu, gate);
+    const rows = prompts().candidates;
+    const dialogs = rows.filter(row => row.kind === 'aria-dialog');
+    check(rows.some(row => row.kind === 'maturity-component') && dialogs.length === 2, 'missing component context');
+    const [empty, supplied] = dialogs;
+    check(empty.block === 'hidden' && empty.context.includes('menu') && empty.composedControls === 0 &&
+        !empty.hasText && !empty.hints.length, 'empty menu mistaken for confirmation');
+    check(supplied.block === 'display-none' && supplied.ancestor && supplied.context.includes('maturity') &&
+        supplied.controls === 0 && supplied.composedControls === 2 && supplied.assignedSlots === 1 &&
+        supplied.hints.includes('age-check') && supplied.hints.includes('login'), 'missed slotted actions');
+    content.slot = 'unused';
+    const changed = prompts().candidates.find(row => row.id === supplied.id);
+    check(changed.composedControls === 0 && !changed.hasText && !changed.hints.length, 'counted unassigned controls');
+    content.slot = 'content';
+    const report = log.format();
+    check(!report.includes('PRIVATE_') && !report.includes('Confirm you are over 18') &&
+        report.includes('controls 2, wording present | maturity, age-check, login') &&
+        gate.style.display === 'none' && menu.shadowRoot.firstChild.hidden,
+        'leaked prompt text or modified a dialog');
+    gate.remove();
+    menu.remove();
 }
 window.addEventListener('load', async () => {
     try {

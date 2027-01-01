@@ -110,7 +110,7 @@ Once both card and empty player are in view, one timer requests confirmation at 
 
 ## Diagnostic controls
 
-On a stalled feed, [prompt diagnostics](../src/diagnostics/prompts.mjs) inspect the document and open shadow roots. The original feed checks still decide whether to request a listing. Prompt observations never click, dismiss or restyle controls. A first-page HTTP 403 stops recovery immediately. [Denial diagnostics](../src/diagnostics/denial.mjs) classify a bounded sample of that response under the existing deadline. See [missing prompts](DEBUGGING.md#missing-reddit-prompts) for the limits of both signals.
+On a stalled feed, [prompt diagnostics](../src/diagnostics/prompts.mjs) inspect the document and open shadow roots. They follow slot assignments inside candidates and report control counts and fixed categories without exporting identifying attributes, labels or text. The original feed checks still decide whether to request a listing. Prompt observations never click, dismiss or restyle controls. A first-page HTTP 403 stops recovery immediately. [Denial diagnostics](../src/diagnostics/denial.mjs) classify a bounded sample of that response under the existing deadline. See [missing prompts](DEBUGGING.md#missing-reddit-prompts) for the limits of both signals.
 
 At export, [the page snapshot](../src/diagnostics/snapshot.mjs) samples the feed structure, dialog candidates and CSS blur independently of card discovery. It counts content inside a filtered main area and uses the same challenge keys as URL redaction, retaining only a presence flag for those keys. The resource snapshot groups buffered script and data responses by status without storing their URLs. [Page state](DEBUGGING.md#page-state) is observational and never triggers recovery.
 

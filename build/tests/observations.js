@@ -12,12 +12,26 @@ async function checkDenialDiagnostics(reporter) {
     const prefix = await inspectDenial(response('Log in to continue ' + 'x'.repeat(17000) + ' verify your age', 'text/plain'));
     assert.equal(prefix.sample, 'prefix');
     assert.deepEqual(prefix.hints, ['login'], 'do not read unbounded error pages');
+    const head = '<html><head><style>' + ' '.repeat(19000) + '</style></head>';
+    const html = await inspectDenial(new Response(head + '<body>Verify&nbsp;your <b>age</b> PRIVATE_TEXT</body>', {
+        status:403, headers:{'Content-Type':'text/html; charset=UTF-8', 'Retry-After':'0'}
+    }));
+    assert.equal(html.sample, 'complete');
+    assert.equal(html.bodySeen, true);
+    assert.equal(html.retryAfterSeconds, 0);
+    assert.deepEqual(html.hints, ['age-check']);
+    const limited = await inspectDenial(response(head + ' '.repeat(256 * 1024) + '<body>Log in to continue', 'text/html'));
+    assert.equal(limited.sample, 'prefix');
+    assert.equal(limited.bodySeen, false);
+    assert.deepEqual(limited.hints, []);
     const unreadable = new ReadableStream({ start(controller) { controller.error(Error('PRIVATE_NETWORK')); } });
     assert.equal((await inspectDenial(response(unreadable))).sample, 'unavailable');
     assert.equal((await inspectDenial(response('PRIVATE_DATA', 'application/octet-stream'))).format, 'other');
     subject.recordDebug('feed-denial', details);
+    subject.recordDebug('feed-denial', html);
     const report = restoreReferences(reporter.format());
     assert.ok(report.includes('listing 403 / json / private-community'));
+    assert.ok(report.includes('listing 403 / html / age-check / Retry-After 0s'));
     assert.ok(!report.includes('PRIVATE_'), 'never export denial headers or raw body');
 }
 
