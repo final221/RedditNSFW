@@ -36,6 +36,8 @@ Integrity scans prune detached or reparented targets, restore the log control an
 
 The script accepts a native picture only when its element is connected, visible and loaded with positive natural and rendered dimensions. It checks the source, candidate type and CSS blur filters. Visibility checks follow assigned slots and shadow hosts. Inside a blur wrapper, an eligible Reddit image can qualify without alt text. Decorative markers take precedence over gallery membership.
 
+`inspectPicture()` supplies the eligibility decision for native ownership, pending images, loading hints and diagnostics. It rejects blurred sources even outside the wrapper. For in-card images, intersect the image rectangle with the media box and clipping ancestors inside it, separately on each axis. A partially visible slide can qualify. This test is independent of page scrolling and cannot detect arbitrary masks or another element covering the image.
+
 The scoped style hides marked backdrops and makes their immediate wrapper black. Hiding an image does not cancel its download. Even with the style disabled, decorative copies cannot claim ownership.
 
 If no media inside the host qualifies, `findExternalImageOwner()` checks visible, loaded pictures intersecting the viewport. A same-post lightbox route allows a qualifying viewer image. Otherwise, a moved element or a copy in the same article must match the previous source and overlap the card. A different media host or conflicting post ID disqualifies it.
@@ -43,6 +45,8 @@ If no media inside the host qualifies, `findExternalImageOwner()` checks visible
 ### Ordinary reconstruction
 
 At the deadline, the script rechecks the host, container, post, native owner and range. `buildFallback()` registers the attempt in `customTargets` without inserting a loading overlay. `attemptFallback()` requests `/.json?raw_json=1` for the post. `mediaCache` shares pending and successful lookups by post path and evicts failed or empty results.
+
+The shared read owns one deadline for the response and its JSON body. On timeout it aborts the request and settles all waiting callers. The next eligible attempt can start a fresh read. A separate per-path cooldown survives failed cache entries. Cards arriving during that delay wait without spending an attempt.
 
 `resolveMediaFromPost()` tries the following paths in order.
 
@@ -60,9 +64,11 @@ At the deadline, the script rechecks the host, container, post, native owner and
 
 The attempt progresses from `loading` to `built`, `retry-wait` or `stopped`. The [silent retry policy](TUNING.md#silent-retries) applies to the whole attempt. Trying an original after a preview fails is part of the same attempt.
 
+`installedHosts` tracks built layers independently of wrapper discovery. Removal and reason changes trigger cleanup, with the integrity scan as a backup. The script restores the previous position and seeded minimum height if its own values are still present. Gallery navigation cancels prior slide listeners and delayed samples before assigning the next source.
+
 ### Seamless inline playback
 
-Ordinary JSON reconstruction stays blocked while a revealed embed owns the card. `inspectNativeEmbed()` examines accessible elements and open shadow roots. `playbackIssue()` requires one visible target and rejects competing media, a usable picture, a busy wrapper, an `iframe`, `object`, `embed` or `canvas`.
+Ordinary JSON reconstruction stays blocked while a revealed embed owns the card. `inspectNativeEmbed()` examines accessible elements and open shadow roots. `playbackIssue()` requires one visible target and rejects competing media, a usable picture, a busy wrapper, an `iframe`, `object`, `embed` or `canvas`. Only this embed path qualifies for the substitutions below. A direct native video owner retains control even when a GIF preview fails. [Visible samples](DEBUGGING.md#black-embeds-and-gifs) track what follows.
 
 | Failure | Additional evidence | Inline response |
 | --- | --- | --- |
@@ -87,6 +93,8 @@ An observer watches the empty native embed for returning children. Rescans check
 Native image observations use stable element IDs. Loads and errors record the target immediately. Nearby load bursts share a replaceable follow-up per host, guarded by timer, host, post and source identity. The resource observer retains image request entries without issuing requests or changing browser buffers. Export drains queued observations, joins matching timings and snapshots all current matching cards, with viewport cards first.
 
 `measureScan()` counts an outer synchronous batch once. Foreground timer and scroll probes observe page scheduling independently. See [Debugging](DEBUGGING.md#interpreting-hiccups-and-native-blockers) for coverage and [Tuning](TUNING.md#diagnostic-thresholds) for thresholds.
+
+Within one mutation delivery each affected blur wrapper is processed once. Reports sample [long-session costs](DEBUGGING.md#long-sessions) from the existing integrity pass. Export looks up owners without updating the last usable native image, and checks for dictionary collisions against distinct payloads without rebuilding the complete expanded history.
 
 ## Repository support layer
 

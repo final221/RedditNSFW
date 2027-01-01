@@ -10,4 +10,6 @@ When a safe fix is unclear, the user welcomes a diagnostics-only update and can 
 
 For multi-step code reviews, lay out the steps in order and report progress as each finishes.
 
+The user wants to weigh changes to how the userscript is maintained or installed, how much history survives, how often the feed is scanned and which media requests are suppressed. Explain practical trade-offs and evidence before changing those policies. Treat a source split or bundler as a decision for the user.
+
 See [AGENTS.md](AGENTS.md#scope-and-permissions) for permissions, [Debugging](docs/DEBUGGING.md#first-debugging-pass) for interpreting reports and [Architecture](docs/ARCHITECTURE.md#recovery-safeguards) for recovery constraints.

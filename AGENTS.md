@@ -17,7 +17,7 @@ Read the [README](README.md), [architecture](docs/ARCHITECTURE.md), [script inve
 
 1. Keep package scripts aligned with their build entrypoints.
 2. Follow the [README workflow](README.md#workflow) even for documentation alone. Use the same no-bump mode for exploratory checks without a release. Aim for zero warnings and report every warning or skipped check.
-3. After successful verification, commit and push ordinary project changes unless the user asks to hold publication. The user authorizes this through the [configured SSH origin](README.md#hosting) without per-commit confirmation. Use existing SSH authentication within the approval gates. If the helper commits but its push fails, run `git push` directly and confirm `main` matches `origin/main`.
+3. After successful verification, commit and push ordinary project changes unless the user asks to hold publication. The user authorizes this through the [configured SSH origin](README.md#hosting) without per-commit confirmation. Use existing SSH authentication within the approval gates. Follow the [publication checks](README.md#publication-checks) on retries.
 
 ### Releases
 

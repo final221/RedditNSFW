@@ -1,4 +1,32 @@
 # Changelog
+## 1.13.0 - 2027-01-01T12:28:00.306Z
+Previous: 1.12.1
+Previous published commit: 453b8a72e904
+
+### Userscript 1.54
+
+- Reject clipped slides and blurred copies consistently. Retire obsolete layers and restore sizing when Reddit removes or repurposes a wrapper.
+- Bound shared metadata reads and respect server backoff across cards. Recovery remains silent and inline.
+- Attribute gallery events to the active slide, preserve recovery timestamps during export and process a wrapper once per mutation batch.
+- Trace visible direct GIF previews and long-session costs without changing player ownership, polling frequency or history retention.
+
+### Repository
+
+- Check outgoing history for protected blocks and use published history for release notes. Simplify documentation sync and verify script identity against the catalog.
+- Add disposable Git tests and a full userscript Chrome fixture alongside the recovery and reporting suites.
+
+Recent history before this release:
+- Remove unused artifact build hook and skip message
+- Trim repeated workflow guidance and focus debugging on visible media
+- Align repository guides with recovery behavior, settings and workflow
+- Restore playback inline and replace recovery prompts with bounded silent retries
+- Offer validated playback alternatives and trace background request sharing
+- Trace hidden post startup and inspect embed shadow content
+- Trace embedded playback and fix decorative layers, lightbox ownership and stale recovery
+- Remove native image grace and trace detached image state
+- Suppress fallback during native image replacement
+- Fix false recovery controls and improve load diagnostics
+
 ## 1.12.1 - 2027-01-01T12:02:17.305Z
 Previous: 1.12.0
 Commit: ba06bcd

@@ -36,7 +36,12 @@ class Element {
         this.hidden = false;
         this.textContent = '';
     }
-    addEventListener(event, listener) { this.listeners.set(event, listener); }
+    addEventListener(event, listener, options = {}) {
+        const listeners = this.listeners.get(event) || new Map();
+        listeners.set(listener, options);
+        this.listeners.set(event, listeners);
+    }
+    removeEventListener(event, listener) { this.listeners.get(event)?.delete(listener); }
     getAttribute(key) { return this.attrs[key] || null; }
     hasAttribute(key) { return Object.hasOwn(this.attrs, key); }
     setAttribute(key, value) { this.attrs[key] = String(value); }
@@ -56,7 +61,16 @@ class Element {
     getRootNode() { return {}; }
     getBoundingClientRect() { return this.box || { width: 320, height: 240, top: 0, bottom: 240 }; }
     contains(node) { return this.children.includes(node) || this.children.some(child => child.contains?.(node)); }
-    async emit(event, details = {}) { return this.listeners.get(event)?.(details); }
+    async emit(event, details = {}) {
+        const listeners = this.listeners.get(event);
+        if (!listeners) return;
+        const results = [];
+        for (const [listener, options] of [...listeners]) {
+            if (options.once) listeners.delete(listener);
+            results.push(listener(details));
+        }
+        await Promise.all(results);
+    }
     appendChild(child) { this.children.push(child); child.isConnected = true; child.parentElement = this; }
     remove() {
         if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this);
@@ -105,7 +119,7 @@ const context = {
         addEventListener(event, listener, options) { pageListeners.set(event, listener); if (event === 'scroll') assert.equal(options.passive, true); } },
     navigator: { userAgent: 'Diagnostic test browser' },
     location: { href: 'https://www.reddit.com/r/test/comments/abc/', origin: 'https://www.reddit.com', pathname: '/r/test/comments/abc/' },
-    document, Element, HTMLImageElement, Document: class {}, URL: BrowserURL, Blob, Date: FixedDate,
+    document, Element, HTMLImageElement, Document: class {}, URL: BrowserURL, Blob, Date: FixedDate, AbortController,
     console: { log() { throw new Error('Console diagnostics must be gated by default'); } },
     performance: { now: () => clockMs },
     getComputedStyle: node => node.style,
@@ -460,6 +474,7 @@ async function run() {
     checkExternalOwnership(reporter);
     checkEmbedDiagnostics(reporter);
     await checkInlinePlayback(reporter);
+    checkDirectGif(reporter);
     checkBackdropSharing();
     checkPerformanceDiagnostics(reporter);
     checkResourceTiming(reporter);
@@ -474,6 +489,11 @@ async function run() {
     assert.deepEqual(Array.from(reporter.entries.slice(beforeUncapped),entry=>JSON.parse(entry.details).i),
         Array.from({length:5000},(_,i)=>i), 'every payload remains in its original order');
     const expanded = restoreReferences(reporter.format());
+    assert.match(expanded.slice(0, 1000), /Export metrics: .*formatMs.*reportChars/);
+    const counters = subject.collectPageSnapshot().sessionCounts;
+    assert.equal(counters.events, reporter.entries.length);
+    assert.equal(counters.uniquePayloads, reporter.payloads.size);
+    assert.ok(counters.uniquePayloadChars > 0 && counters.tracedImageSources > 0);
     assert.equal(expanded.split('test: uncapped-event').length - 1, 5000, 'all exported events retain their timestamps');
     assert.ok(expanded.includes('{"i":0}') && expanded.includes('{"i":4999}'));
     assert.ok(!reporter.format().includes('events discarded'));
@@ -631,9 +651,16 @@ async function checkRecoveryTargets(reporter) {
     await subject.buildFallback(card.blur, null, context.location.href);
     assert.equal(subject.retryDelayMs('lookup', {status:429}), 30000);
     assert.equal(subject.retryDelayMs('lookup', {}), 3000);
+    assert.equal(subject.retryDelayMs('lookup', { status: 200, timedOut: true }), 3000);
     assert.equal(subject.retryDelayMs('lookup', {status:404}), null);
     assert.equal(subject.retryDelayMs('preload'), 3000);
-    clockMs += 5999; rescan();
+    const duplicate = mediaCard();
+    clockMs += 1200;
+    await subject.buildFallback(duplicate.blur, null, context.location.href);
+    const waiting = subject.customTargets.get(duplicate.host);
+    assert.equal(waiting.attempt, 0, 'a shared cooldown consumes no attempt on the second card');
+    assert.equal(waiting.retryAt, subject.customTargets.get(card.host).retryAt);
+    clockMs += 4799; rescan();
     assert.equal(requests, 1);
     clockMs++;
     document.visibilityState = 'hidden';
@@ -643,7 +670,10 @@ async function checkRecoveryTargets(reporter) {
     assert.equal(requests, 1);
     card.host.box.top = 40;
     rescan(); rescan();
+    subject.scheduleFallbackBuild(duplicate.blur, null, context.location.href);
     await flush();
+    assert.equal(waiting.attempt, 1, 'both cards join the same request at expiry');
+    assert.equal(requests, 2);
     clockMs += 60000; rescan();
     assert.equal(requests, 2, 'at most one silent retry, even after repeated scans');
     assert.equal(card.host.querySelector('button'), null);
@@ -670,6 +700,26 @@ function checkExternalOwnership(reporter) {
     Object.assign(image, { complete: true, naturalWidth: 750, naturalHeight: 1326, box: host.box });
     host.appendChild(image);
     assert.equal(subject.findNativeMediaOwner(host, blur).reason, 'visible-loaded-image');
+    const observed = subject.describeLastNativeImageResolution(host, context.location.href);
+    clockMs += 40;
+    subject.collectMediaDiagnostics([blur]);
+    assert.equal(subject.describeLastNativeImageResolution(host, context.location.href).lastUsableAtMs,
+        observed.lastUsableAtMs, 'export cannot refresh recovery state');
+    const parent = new Element();
+    parent.appendChild(host);
+    parent.style.filter = 'blur(10px)';
+    assert.equal(subject.findNativeMediaOwner(host, blur), null);
+    assert.equal(subject.collectNativeImageDiagnostics(host, false, new Map(), true, blur)
+        .images[0].renderState.usable, false, 'diagnostics and ownership agree above the host');
+    parent.style.filter = 'none';
+    image.box = { ...host.box, left: 850, right: 1582 };
+    assert.equal(subject.findNativeMediaOwner(host, blur), null, 'off-card slide is not a displayed image');
+    image.box = host.box;
+    image.className = '';
+    image.attrs.src += '?blur=40';
+    assert.equal(subject.findNativeMediaOwner(host, blur), null, 'blurred siblings do not qualify');
+    image.attrs.src = 'https://preview.redd.it/visible.jpg';
+    image.className = 'media-lightbox-img';
     image.remove(); viewer.appendChild(image);
     assert.equal(subject.findNativeMediaOwner(host, blur).reason, 'moved-native-image');
     image.style.display = 'none';
@@ -895,6 +945,35 @@ async function checkInlinePlayback(reporter) {
     assert.ok(reporter.entries.some(e => e.event === 'inline-playback' && e.details.includes('error')));
     delete context.window.open;
     clockMs = savedClock;
+}
+
+function checkDirectGif(reporter) {
+    const { host, blur } = mediaCard();
+    const video = new Element('video');
+    Object.assign(video, { readyState: 0, networkState: 3, paused: true, currentTime: 0, box: host.box,
+        error: { code: 4 }, videoWidth: 0, videoHeight: 0 });
+    video.attrs.src = 'https://preview.redd.it/direct.gif?format=mp4';
+    host.appendChild(video);
+    const samples = () => reporter.entries.filter(entry => entry.event === 'direct-gif-state')
+        .map(entry => JSON.parse(entry.details));
+    const scan = () => subject.scheduleFallbackBuild(blur, null, context.location.href);
+    document.visibilityState = 'hidden';
+    scan();
+    document.visibilityState = 'visible';
+    assert.equal(samples().length, 0);
+    scan();
+    clockMs += 1500;
+    scan();
+    assert.equal(samples().at(-1).observations, 2);
+    assert.equal(samples().at(-1).elapsedMs, 1500);
+    assert.equal(samples().at(-1).failedPreview, true);
+    video.error = null;
+    video.currentTime = 3;
+    scan();
+    assert.equal(samples().at(-1).failedPreview, false);
+    assert.equal(samples().at(-1).currentTime, 3);
+    assert.equal(host.children.length, 2, 'direct players remain untouched');
+    assert.equal(subject.customTargets.has(host), false);
 }
 
 function checkBackdropSharing() {

@@ -1,0 +1,96 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RedditNSFW integration fixture</title>
+<style>
+  [slot=post-media-container] { width:300px; height:180px; overflow:hidden; }
+  shreddit-blurred-container { display:block; }
+  .carousel { width:100px; height:80px; overflow:hidden; }
+</style>
+<body>
+<output id="result">RUNNING</output>
+<div id="card" slot="post-media-container">
+  <shreddit-blurred-container reason="nsfw" blurred>
+    <a href="/comments/one/">one</a>
+    <div class="carousel"><img alt="clipped" src="/image.jpg" style="transform:translateX(140px)"></div>
+  </shreddit-blurred-container>
+</div>
+<script>
+const requests = [];
+window.fetch = async url => {
+    requests.push(url);
+    const ids = ['image1', 'image2', 'missing'];
+    const post = {
+        gallery_data: { items: ids.map(media_id => ({ media_id })) },
+        media_metadata: Object.fromEntries(ids.map(id => [id, { s: { u: location.origin + '/' + id + '.jpg' } }]))
+    };
+    return { ok:true, status:200, json:async () => [{data:{children:[{data:post}]}}] };
+};
+</script>
+<script src="/script.js"></script>
+<script>
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const check = (condition, message) => { if (!condition) throw Error(message); };
+const result = document.getElementById('result');
+window.addEventListener('load', async () => {
+    try {
+        const card = document.querySelector('#card');
+        const wrapper = card.querySelector('shreddit-blurred-container');
+        const layer = () => card.querySelector('.tm-unblur-media-layer');
+        const log = window.__redditNSFWLogReporter;
+        const events = name => log.entries.filter(entry => entry.event === name).map(entry => JSON.parse(entry.details));
+        check(!wrapper.hasAttribute('blurred') && document.querySelector('#tm-reddit-nsfw-log-control'), 'startup');
+        await wait(2000);
+        check(events('session-sample')[0]?.processedContainers === 1, 'missing initial integrity sample');
+        check(layer() && requests.length === 1, 'clipped slide blocked reconstruction');
+        const next = layer().querySelectorAll('button')[1];
+        const shown = layer().querySelector('img');
+        check(shown.naturalWidth === 100, 'gallery did not load');
+        next.click();
+        await wait(100);
+        next.click();
+        await wait(1700);
+        const rows = events('fallback-image-state');
+        const errors = rows.filter(row => row.phase === 'error');
+        check(errors.length === 1 && errors[0].index === 2, 'slide errors attributed to old listeners');
+        check(rows.every(row => row.src.includes(['image1','image2','missing'][row.index])), 'stale delayed slide sample');
+        wrapper.remove();
+        card.appendChild(document.createElement('video'));
+        await wait(1600);
+        check(!layer() && !card.dataset.tmMediaBuilt && !card.style.position, 'stale layer over native video');
+        card.replaceChildren();
+        const before = events('process-blurred-container').length;
+        const second = document.createElement('shreddit-blurred-container');
+        second.setAttribute('reason', 'nsfw');
+        second.innerHTML = '<a href="/comments/two/">two</a>';
+        card.appendChild(second);
+        await wait(0);
+        check(events('process-blurred-container').length === before + 1, 'duplicate mutation processing');
+        location.hash = 'next';
+        await wait(1800);
+        check(events('url-changed').length && layer(), 'navigation or replacement failed');
+        second.setAttribute('reason', 'spoiler');
+        await wait(1600);
+        check(!layer() && !card.style.position, 'ineligible wrapper retained recovery');
+        second.setAttribute('reason', 'nsfw');
+        await wait(1800);
+        check(layer(), 'new eligible target failed');
+        const native = document.createElement('img');
+        native.src = '/image3.jpg';
+        native.alt = 'native';
+        second.appendChild(native);
+        await wait(200);
+        check(!layer() && native.naturalWidth === 100, 'native handoff');
+        native.remove();
+        card.style.height = '0px';
+        card.style.minHeight = '0px';
+        await wait(3200);
+        check(layer() && parseInt(card.style.minHeight) > 0, 'collapsed media area was not sized');
+        second.remove();
+        await wait(100);
+        check(!layer() && card.style.minHeight === '0px' && !card.style.position, 'original layout was not restored');
+        result.textContent = 'PASS';
+    } catch (error) {
+        result.textContent = 'FAIL ' + error.message;
+    }
+});
+</script>

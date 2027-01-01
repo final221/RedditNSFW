@@ -55,7 +55,7 @@ class Image {
     removeAttribute() { this.src = ''; }
 }
 const context = {
-    window: { devicePixelRatio: 1 }, Element, Image, Document: class {}, URL, buildAttempts: [],
+    window: { devicePixelRatio: 1 }, Element, Image, Document: class {}, URL, AbortController, buildAttempts: [],
     HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
     location: { href: 'https://www.reddit.com/', origin: 'https://www.reddit.com', pathname: '/' },
     console: { log() {} },
@@ -265,7 +265,57 @@ function checkNativeResolutionDoesNotDelayFallback() {
         'native-image-error', 'an image error is retained as the reason the prior success stopped counting');
 }
 
+async function checkMetadataDeadlines() {
+    timers.clear();
+    for (const phase of ['response', 'body']) {
+        let calls = 0, signal, finish;
+        const href = '/comments/stalled' + phase + '/';
+        const stalled = new Promise(resolve => { finish = resolve; });
+        context.fetch = async (_, options) => {
+            calls++;
+            signal = options.signal;
+            return phase === 'response' ? stalled : { ok: true, status: 200, json: () => stalled };
+        };
+        const lookup = {};
+        const first = subject.fetchPostData(href, lookup);
+        const second = subject.fetchPostData(href);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(calls, 1);
+        assert.equal(timers.size, 1, 'one shared deadline covers the response and JSON body');
+        advanceTo(clockMs + subject.CONFIG.metadataTimeoutMs);
+        assert.equal(signal.aborted, true);
+        assert.deepEqual(await Promise.all([first, second]), [null, null]);
+        assert.equal(lookup.request.timedOut, true);
+        const fresh = [{data:{children:[{data:{id:'fresh'}}]}}];
+        context.fetch = async () => ({ ok: true, json: async () => fresh });
+        assert.equal((await subject.fetchPostData(href)).id, 'fresh');
+        finish(phase === 'response' ? { ok: true, json: async () => [] } : []);
+        await new Promise(resolve => setImmediate(resolve));
+        context.fetch = () => assert.fail('late responses must leave the new cache entry alone');
+        assert.equal((await subject.fetchPostData(href)).id, 'fresh');
+        assert.equal(timers.size, 0);
+    }
+
+    for (const [status, seconds, delay] of [[429, '30', 30000], [429, null, 30000], [503, '6', 6000]]) {
+        let calls = 0;
+        const href = '/comments/limited' + status + seconds + '/';
+        context.fetch = async () => {
+            calls++;
+            return { ok:false, status, headers:{ get:key => key === 'retry-after' ? seconds : null } };
+        };
+        await subject.fetchPostData(href);
+        advanceTo(clockMs + delay - 1);
+        await subject.fetchPostData(href + '?other=1');
+        assert.equal(calls, 1, 'honor backoff across cards');
+        advanceTo(clockMs + 1);
+        await Promise.all([subject.fetchPostData(href), subject.fetchPostData(href)]);
+        assert.equal(calls, 2, 'resume with one shared request');
+    }
+}
+
 async function run() {
+    await checkMetadataDeadlines();
+    clockMs = 0;
     checkFallbackScheduling();
     checkNativeImagePreloading();
     checkNativeResolutionDoesNotDelayFallback();

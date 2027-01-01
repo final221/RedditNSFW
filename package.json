@@ -1,6 +1,6 @@
 {
   "name": "redditnsfw",
-  "version": "1.12.1",
+  "version": "1.13.0",
   "description": "Reddit Tampermonkey userscripts for NSFW unblur and media reconstruction.",
   "private": true,
   "scripts": {
@@ -9,7 +9,8 @@
     "build:minor": "npm run build -- --minor",
     "build:major": "npm run build -- --major",
     "build:no-bump": "npm run build -- --no-bump",
-    "test": "node build/check-userscripts.js && node build/check-media-recovery.js && node build/check-log-controls.js",
+    "test": "node build/check-userscripts.js && node build/check-media-recovery.js && node build/check-log-controls.js && node build/check-publication.js",
+    "test:browser": "node build/check-browser.js",
     "verify:extras": "node build/sync-docs.js --check",
     "agent:verify": "node build/agent-verify.js",
     "agent:commit": "node build/agent-commit.js",

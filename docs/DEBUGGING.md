@@ -52,6 +52,14 @@ Compare the page, scroll position and last scan around a gap. A nearby scan can 
 - `native-video-present` and `native-iframe-present` reserve playback even while hidden or loading. A changed owner state with a video error emits `native-media-error`. Regular scheduling comparisons omit video time.
 - `revealed-embed-present` can describe a loader. Check [embed samples](#black-embeds-and-gifs) for nested player progress and errors. A reserved player can still be blank.
 
+## Long sessions
+
+Compare `session-sample` events from the first integrity scan and every twentieth scan. Check tab visibility, scroll position, processed card count and scan duration together. `scanTiming.byReason.integrity` retains the last and highest card counts. Compare these with foreground frame gaps before attributing a stall to scanning.
+
+`sessionCounts` at export and the periodic samples separate retained events, unique payloads and their character count, cached posts, cooldowns, observed image sources, resource timing entries and active replacements. Counts indicate growth. They cannot establish browser heap usage.
+
+The report header gives `formatMs` through URL compaction, `beforeUrlCompactionChars` after repeated-detail substitution and `reportChars` before the metrics line is inserted. Lengths use JavaScript string units. Clipboard time is separate. Compare two exports in the same session to see whether formatting time grows faster than the report.
+
 ## Images loading behind scrolling
 
 Follow the same post and `imageId` through these observations.
@@ -78,6 +86,8 @@ Compare the viewport at timer firing, `image-source-selected` and `image-preload
 
 ## Black embeds and GIFs
 
+For a `native-video-present` owner, check `direct-gif-state` for recognized GIF previews requested as MP4. Compare visible observations of the same post, node and source. Look for repeated `failedPreview` samples, then changes to the error, dimensions, time or frame count. Elapsed time spans observations and cannot establish continuous visibility. Direct players remain under Reddit's control. The following embed checks apply when a revealed wrapper owns playback.
+
 Leave the affected tab in front for about ten seconds if possible. Copy while the area is black. If playback returns, another copy in the same tab includes the transition. A second report from the same post in its feed or a foreground tab makes a useful comparison.
 
 1. Check `script-start.visibility`, `page-visibility` and each sample's viewport. A long session can include little foreground time. A matching permalink can also supply hidden-tab samples.
@@ -103,9 +113,11 @@ A January 1 capture showed two loaded, blurred previews shrinking to zero inside
 
 ## Picture and recovery checks
 
+Check `imageState.rejection` in native load and error events and `renderState.rejection` in recovery samples. A `clipped` image can have positive dimensions outside a carousel's visible area. A `blur-filter` can come from an ancestor above the host. A snapshot no longer refreshes the last usable timestamp.
+
 - Scroll continuously. Check readiness at viewport entry, stable dimensions and gallery navigation. With backdrop hiding enabled, inspect `decorativeBackground` and computed `visibility`.
 - Open a sharp picture in the same post's lightbox and return. Look for `samePostLightbox` and owner reasons `same-post-lightbox`, `moved-native-image` or `visible-post-image-copy`. A visible qualifying picture should suppress recovery. A hidden or detached one alone should leave the ordinary deadline intact.
-- Check `fallback-target-changed` for recycled cards and `fallback-layer-lost` for removed media layers. Confirm the next decision uses the current post.
+- Check `fallback-target-changed` for recycled cards and `fallback-layer-lost` or `fallback-retired` for lost layers or ineligible wrappers. Confirm the old layer and any temporary host sizing disappear even if there is no replacement wrapper.
 - Verify that recovery happens inside the card without a prompt or new tab. Test a working player alongside a failing one to detect accidental replacement.
 
 ## Flicker and native handoff
@@ -115,6 +127,8 @@ Compare `fallback-layout-seeded` with `fallback-image-state`. The layout event r
 `fallback-yielded-to-native` records the owner and host heights before and after removal. `native-handoff-layout-lost` flags immediate loss of native usability. For image handoffs, `native-handoff-followup.checks` groups up to two frame samples and a delayed check. Inspect `sameTarget`, elapsed time, connection and dimensions. A changed target makes null dimensions inconclusive. Hidden tabs can skip frames, and these checks can miss intermediate changes.
 
 ## Recovery failures
+
+Look for `fetch-post-data-failed.request.timedOut` even after a successful HTTP status. The body can stall after headers arrive. `metadata-cooldown` records a delayed lookup for an already limited path. A waiting card can show `shared-backoff` with attempt zero. Compare `requestedSrc`, index and observed source for gallery slide events.
 
 - **Post identity.** Check `missing-overlay-host`, `missing-post-href`, `normalize-post-href-failed` and `fetch-post-url-failed`. Confirm a comment link resolved to its parent post. If login prompts appear, check the [reveal options](TUNING.md#recovery-and-reveal).
 - **Metadata.** `fetch-post-data-failed.request` contains the request and response URLs, status, redirects, content type, Retry-After and elapsed time when available. A 403 establishes rejection of the auxiliary lookup. It cannot explain the rejection or show that the native picture failed.
@@ -135,12 +149,13 @@ Version 1.29 weakened native priority and could cover a stream with a preview. V
 
 ## Repository checks
 
-`npm test` runs three local suites. Use the [README workflow](../README.md#workflow) for full verification, including generated documentation and version handling.
+`npm test` runs four local suites. Use the [README workflow](../README.md#workflow) for full verification, including generated documentation and version handling.
 
 | Check | Coverage |
 | --- | --- |
-| [Userscript](../build/check-userscripts.js) | Catalog file presence, required header tokens and JavaScript syntax |
+| [Userscript](../build/check-userscripts.js) | Catalog name and host agreement, header boundaries, grants, launch timing, diagnostic version and JavaScript syntax |
+| [Publication](../build/check-publication.js) | Disposable Git history with staged, unstaged, reverted and merged protected content, plus a clean detached release |
 | [Media recovery](../build/check-media-recovery.js) | Native loading hints, scheduling and deferral, stale targets, ownership, preview sizing, video URLs, preload cleanup, caching and HTTP diagnostics |
 | [Log controls](../build/check-log-controls.js) | Clipboard and downloads, redaction, full history, timing, image identity, backdrop sharing, lightboxes, embed inspection, inline recovery, silent retries and handoff |
 
-Passing these checks verifies the tested scenarios. Live Reddit markup, installed versions, cross-origin playback and visible results still require field evidence.
+Run `npm run test:browser` separately with Chrome installed. Set `CHROME_BIN` to the executable if needed. The [runner](../build/check-browser.js) serves a [synthetic feed](../build/fixture.html) on loopback and runs the full userscript in a temporary headless profile. It checks startup, real clipping, gallery event attribution, mutation processing, navigation, layer retirement, sizing and native handoff. Live Reddit markup, installed versions, cross-origin playback and visible results still require field evidence.

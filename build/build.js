@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { checkPublication, git } = require('./publication');
 
 const ROOT = path.join(__dirname, '..');
 const PACKAGE_JSON_PATH = path.join(ROOT, 'package.json');
@@ -104,27 +104,6 @@ const syncVersionFiles = (version) => {
     }
 };
 
-const getShortHead = () => {
-    try {
-        return execSync('git rev-parse --short HEAD', {
-            cwd: ROOT,
-            stdio: ['ignore', 'pipe', 'ignore']
-        }).toString().trim();
-    } catch (error) {
-        return null;
-    }
-};
-
-const getCommitSubjects = () => {
-    try {
-        return execSync(`git log -n ${BUILD_CONFIG.changelogCommitLimit} --pretty=format:%s`, {
-            cwd: ROOT,
-            stdio: ['ignore', 'pipe', 'ignore']
-        }).toString().trim().split(/\r?\n/).filter(Boolean);
-    } catch (error) {
-        return [];
-    }
-};
 
 const updateChangelog = (previousVersion, nextVersion) => {
     ensureDir(BUILD_CONFIG.changelogPath);
@@ -133,14 +112,14 @@ const updateChangelog = (previousVersion, nextVersion) => {
         ? fs.readFileSync(BUILD_CONFIG.changelogPath, 'utf8')
         : '# Changelog\n';
     const newline = existing.includes('\r\n') ? '\r\n' : '\n';
-    const commit = getShortHead();
-    const subjects = getCommitSubjects();
+    const base = git(['rev-parse', 'refs/remotes/origin/main']);
+    const subjects = git(['log', '-n', String(BUILD_CONFIG.changelogCommitLimit), '--format=%s', base]).split(/\r?\n/);
     const lines = [
         `## ${nextVersion} - ${new Date().toISOString()}`,
         `Previous: ${previousVersion}`,
-        commit ? `Commit: ${commit}` : 'Commit: (git unavailable)',
-        'Changes:',
-        ...(subjects.length ? subjects.map((subject) => `- ${subject}`) : ['- No commits detected']),
+        `Previous published commit: ${base.slice(0, 12)}`,
+        'Recent history before this release:',
+        ...subjects.map(subject => `- ${subject}`),
         ''
     ];
     const entry = lines.join(newline);
@@ -174,6 +153,7 @@ if (bumpType === 'none') {
     syncVersionFiles(currentVersion);
     console.log(`[build] Version unchanged: ${currentVersion} (no bump)`);
 } else {
+    checkPublication();
     const nextVersion = bumpVersion(currentVersion, bumpType);
     syncVersionFiles(nextVersion);
     updateChangelog(currentVersion, nextVersion);

@@ -17,5 +17,5 @@ Runtime: Tampermonkey on www.reddit.com and sh.reddit.com
 - Role: Tries Reddit's native reveal first and recovers missing media inside the post.
 - Strategy: Preserve native playback, check for a usable picture and recover eligible failures silently. See [media handling](ARCHITECTURE.md#media-handling) and [settings](TUNING.md#image-recreation-script-knobs).
 - Hosts: `https://www.reddit.com/*`, `https://sh.reddit.com/*`
-- Knobs: `fallbackDelayMs`, `preloadNativeImages`, `hideDecorativeBackgrounds`, `nativeImagePreloadMarginPx`, `fallbackViewportMarginPx`, `preferNativeReveal`, `useClickFallback`, `videoRecoveryTimeoutMs`, `imagePreloadTimeoutMs`, `useSizedImagePreviews`, `debugSlowScanMs`, `debugFrameGapMs`, `debugTimerLagMs`, `debugConsole`
+- Knobs: `fallbackDelayMs`, `preloadNativeImages`, `hideDecorativeBackgrounds`, `nativeImagePreloadMarginPx`, `fallbackViewportMarginPx`, `preferNativeReveal`, `useClickFallback`, `videoRecoveryTimeoutMs`, `imagePreloadTimeoutMs`, `metadataTimeoutMs`, `useSizedImagePreviews`, `debugSlowScanMs`, `debugFrameGapMs`, `debugTimerLagMs`, `debugConsole`
 - Debug: [Copy or download a full session](DEBUGGING.md#combined-export) | [Diagnose a black embed](DEBUGGING.md#black-embeds-and-gifs) | [Check silent retries](DEBUGGING.md#recovery-failures)

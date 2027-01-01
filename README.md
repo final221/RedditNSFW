@@ -1,6 +1,6 @@
 # RedditNSFW
 
-Current: **1.12.1**
+Current: **1.13.0**
 
 [Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 
@@ -10,14 +10,14 @@ Current: **1.12.1**
 - `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Tries Reddit's native reveal first and recovers missing media inside the post.
 <!-- SCRIPT_SUMMARY_END -->
 
-Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.53`. **Copy log** reports the version running in the tab.
+Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.54`. **Copy log** reports the version running in the tab.
 
 ## Recovery behavior
 
 Recovery should be seamless. The script keeps media in the original card, leaves native controls and gallery navigation available, and requires no recovery clicks or new tabs.
 
 - **While scrolling**, nearby sharp pictures can start loading early. Marked decorative backdrops are hidden by default. [Tuning](docs/TUNING.md) explains how to change either behavior.
-- **When a post stays empty**, the script can rebuild it from post metadata. Eligible transient failures get one silent retry. A denied request can still leave the card empty.
+- **When a post stays empty**, fully clipped slides and blurred copies no longer block reconstruction. Metadata requests time out after 10 seconds by default. Cards for the same post path share server backoff. Eligible transient failures get one silent retry. A denied request can still leave the card empty.
 - **When a player is present**, Reddit keeps control. Two [specific failures](docs/ARCHITECTURE.md#seamless-inline-playback) can trigger an inline substitute for an empty RedGIFs embed or a failed GIF preview. Provider restrictions and unavailable originals can prevent playback.
 
 ## Field Logs
@@ -56,6 +56,16 @@ After verification succeeds, review the diff and outgoing history. The helper be
 $env:COMMIT_MSG = 'Describe the verified change'
 npm.cmd run agent:commit
 ```
+
+## Publication checks
+
+Review `git status -sb` and `git log --oneline origin/main..HEAD` before a release. A clean working tree can still have local commits that a push would publish. A later revert leaves those earlier snapshots in history.
+
+The [publication check](build/publication.js) requires the local `origin/main` reference as an ancestor. It checks every outgoing commit tree, the index and working files for Context Vault block markers. A version bump runs this check before writing release metadata. The changelog history comes from `origin/main`. Add the current change summary before committing.
+
+If a checkout has private history, leave it intact and use a separate clean checkout based on `origin/main`. Apply only ordinary project changes there and verify that checkout. Local verification with `BUMP=none` remains available in either checkout.
+
+The helper supports `main` and detached release checkouts. It rechecks after staging and after committing, then pushes the checked commit to the configured SSH destination. If a transport failure occurs after commit, repeat the check with `node -p "require('./build/publication').checkPublication()"` in the release checkout. Retry only that verified hash with `git push --no-follow-tags origin <hash>:refs/heads/main` and confirm `git rev-parse origin/main` matches. A failed safety check requires resolving the cause first. Manual pushes bypass the helper. Review unmarked private content separately.
 
 ## Hosting
 

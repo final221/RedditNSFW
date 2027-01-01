@@ -22,6 +22,7 @@ Hiding a background does not stop its request. Check [source sharing](DEBUGGING.
 | `fallbackViewportMarginPx` | `1000` | Vertical range in pixels for ordinary reconstruction. Native reveal still runs for distant posts. |
 | `fallbackDelayMs` | `1200` | Wait in milliseconds from the first eligible decision for the same card and post. Also sets the minimum separation between qualifying visible samples for [inline playback](ARCHITECTURE.md#seamless-inline-playback). |
 | `imagePreloadTimeoutMs` | `8000` | Deadline in milliseconds for each image preload and for loading an inline substitute, including the RedGIFs frame. |
+| `metadataTimeoutMs` | `10000` | Shared time budget in milliseconds for a post lookup, from sending the request through reading the JSON body. A shorter budget can interrupt slow but working requests. |
 | `videoRecoveryTimeoutMs` | `1800` | Check whether a reconstructed video needs controls if playback has not started. A playback error or rejected play request can expose controls earlier. |
 | `preferNativeReveal` | `false` | When enabled, matching Reddit reveal controls can block ordinary reconstruction even if they lead to login. |
 | `useClickFallback` | `false` | When enabled and the blur state already looks cleared, the script can click a matching control. The search can extend to the document and open login or registration prompts. Leave disabled for normal browsing. |
@@ -45,12 +46,14 @@ Ordinary reconstruction permits one further attempt for an eligible failure on t
 
 | First failure | Earliest retry |
 | --- | --- |
-| Network failure without a status, HTTP 408 or 5xx | 3 seconds, or later if required by `Retry-After` |
+| Metadata timeout, network failure without a status, HTTP 408 or 5xx | 3 seconds, or later if required by `Retry-After` |
 | HTTP 429 | 30 seconds if the header is absent. Otherwise use the server delay with a 3-second minimum. |
 | Failed media preload | 3 seconds |
 | HTTP 403, other ineligible responses, invalid backoff, missing media or build exception | Stop quietly |
 
 The script accepts seconds or a date for `Retry-After`. A second failure stops that sequence. Trying an original after a sized preview fails stays within one build attempt. Inline playback has its own lifecycle and stops on a failed load for the current episode.
+
+Cards in the same tab share a cooldown for the same normalized post path after HTTP 429 or an eligible error with a valid `Retry-After`. Waiting on another card's cooldown leaves the attempt budget intact. The same visibility and ownership checks apply when the delay expires.
 
 ## Fixed behavior
 

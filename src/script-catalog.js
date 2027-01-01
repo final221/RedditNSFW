@@ -22,7 +22,7 @@ const SCRIPT_CATALOG = {
       knobs: [
         "fallbackDelayMs", "preloadNativeImages", "hideDecorativeBackgrounds",
         "nativeImagePreloadMarginPx", "fallbackViewportMarginPx", "preferNativeReveal",
-        "useClickFallback", "videoRecoveryTimeoutMs", "imagePreloadTimeoutMs",
+        "useClickFallback", "videoRecoveryTimeoutMs", "imagePreloadTimeoutMs", "metadataTimeoutMs",
         "useSizedImagePreviews", "debugSlowScanMs", "debugFrameGapMs",
         "debugTimerLagMs", "debugConsole"
       ]
