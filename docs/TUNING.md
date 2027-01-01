@@ -68,4 +68,4 @@ These values and mechanisms are outside `CONFIG`.
 
 ## Tuning rule
 
-Start with the smallest reversible change supported by a [field report](DEBUGGING.md#first-debugging-pass). More polling, wider scans or extra requests need evidence that they improve what the user sees. Preserve automatic recovery, stable sizing and working native playback.
+More polling, wider scans or extra requests need evidence of a [visible improvement](DEBUGGING.md#first-debugging-pass). Preserve automatic recovery, stable sizing and working native playback.

@@ -32,8 +32,8 @@ The console commands `log()`, `window.redditNSFWExportLog()` and `window.redditI
 
 1. Confirm the installed version and [supported host](ARCHITECTURE.md#shared-assumptions). Disable old standalone Auto Unblur copies. Check `scan-found-blurs` and `process-blurred-container` for the expected NSFW wrapper and host.
 2. Follow the post's `normalizedPostUrl` from `schedule-fallback` to a native owner, deferral, timer or build attempt. A cleared blur property alone cannot establish that the media appeared.
-3. Compare the same post under similar conditions. Record visible effects separately from successful requests, preloads or layout measurements. A quiet capture can miss intermittent failures.
-4. If the log cannot distinguish causes and a speculative fix could disturb working media, ship inexpensive diagnostics first. Explain the missing evidence and how the next capture can distinguish the causes. Proceed with independently supported fixes and include evidence to verify each in live use.
+3. Match the reported symptom to the post’s viewport position and tab visibility at the time. A successful request, preload or nonzero layout box cannot confirm that the user saw the media.
+4. If a black card has a native owner, check [picture ownership](#picture-and-recovery-checks) or [embed samples](#black-embeds-and-gifs). If reconstruction started, follow the [recovery attempt](#recovery-failures).
 
 ## Interpreting hiccups and native blockers
 
