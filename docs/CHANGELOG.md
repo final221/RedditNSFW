@@ -1,4 +1,23 @@
 # Changelog
+## 1.10.1 - 2027-01-01T02:20:49.004Z
+Previous: 1.10.0
+Commit: 268a0db
+Changes:
+- Record tab visibility transitions and retain embed samples during background startup of a matching post.
+- Summarize accessible shadow content, busy indicators and embed configuration without copying messages or raw markup.
+
+Recent history before this release:
+- Trace embedded playback and fix decorative layers, lightbox ownership and stale recovery
+- Remove native image grace and trace detached image state
+- Suppress fallback during native image replacement
+- Fix false recovery controls and improve load diagnostics
+- Restore fast recovery and preload nearby native pictures
+- Wait for unfinished native pictures before automatic recovery
+- Clarify native image identity and compact snapshot rows losslessly
+- Retain observed image request timings beyond browser buffer
+- Preserve complete diagnostic history without logging caps
+- Reduce native diagnostic overhead and compact logs losslessly
+
 ## 1.10.0 - 2027-01-01T02:02:36.416Z
 Previous: 1.9.1
 Commit: 32de7a4

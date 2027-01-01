@@ -713,7 +713,40 @@ function checkEmbedDiagnostics(reporter) {
     document.visibilityState = 'visible';
     host.box = { ...host.box, top: 2000, bottom: 2614 };
     sample();
-    assert.equal(count(), before, 'hidden and distant embeds get export-time inspection only');
+    assert.equal(count(), before + 1, 'a hidden permalink keeps sampling its in-view embed, distant cards do not');
+    const hidden = JSON.parse(reporter.entries.filter(e => e.event === 'native-embed-state').at(-1).details);
+    assert.equal(hidden.visibility, 'hidden');
+    host.box = { ...host.box, top: 40, bottom: 654 };
+    const previousPath = context.location.pathname;
+    context.location.pathname = '/comments/unrelated/';
+    document.visibilityState = 'hidden';
+    sample();
+    assert.equal(count(), before + 1, 'hidden unrelated posts retain the cheap path');
+    context.location.pathname = previousPath;
+    document.visibilityState = 'visible';
+    const embed = new Element('shreddit-embed');
+    embed.attrs['embed-html'] = '<iframe src="https://example.test/PRIVATE_RAW"></iframe>';
+    embed.getAttributeNames = () => Object.keys(embed.attrs);
+    loader.appendChild(embed);
+    const root = embed.attachShadow();
+    const emptyRoot = sample().surfaces.at(-1);
+    assert.equal(emptyRoot.children, 0);
+    assert.equal(emptyRoot.shadowContent.directChildren, 0);
+    assert.equal(emptyRoot.configuredFrame, true);
+    const message = new Element('div');
+    message.attrs.role = 'alert';
+    message.childNodes = [{nodeType: 3, nodeValue: 'PRIVATE_ERROR'}];
+    message.appendChild(new Element('button'));
+    root.appendChild(message);
+    const populated = sample().surfaces.at(-1);
+    assert.equal(populated.nodeId, emptyRoot.nodeId);
+    assert.equal(populated.children, 0, 'light DOM stays empty when Reddit renders into its shadow root');
+    assert.equal(populated.shadowContent.directChildren, 1);
+    assert.equal(populated.shadowContent.tags.button, 1);
+    assert.equal(populated.shadowContent.alerts, 1);
+    assert.equal(populated.shadowContent.hasText, true);
+    assert.equal(subject.collectMediaDiagnostics([blur]).posts[0].embed.surfaces.at(-1).shadowContent.alerts, 1);
+    assert.ok(!JSON.stringify(populated).includes('PRIVATE_'));
     assert.ok(subject.collectMediaDiagnostics([blur]).posts[0].embed);
     assert.equal(host.dataset.tmOverlayBuilt, undefined);
 }
@@ -946,7 +979,9 @@ function checkPerformanceDiagnostics(reporter) {
     pageListeners.get('visibilitychange')();
     clockMs += 1500;
     diagnostics.sampleTimer();
-    assert.equal(reporter.entries.length, count, 'background throttling and resume do not report foreground stalls');
+    assert.deepEqual(Array.from(reporter.entries.slice(count), e => [e.event, JSON.parse(e.details).visibility]),
+        [['page-visibility', 'hidden'], ['page-visibility', 'visible']],
+        'background throttling and resume record only visibility transitions');
     assert.equal(subject.collectPageSnapshot().pagePerformance.timer.samples, 2);
     pageListeners.get('scroll')();
     document.visibilityState = 'hidden';

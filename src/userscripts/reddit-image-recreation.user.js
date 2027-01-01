@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.50
+// @version      1.51
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -11,7 +11,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '1.50';
+    const SCRIPT_VERSION = '1.51';
     const CONFIG = {
         fallbackDelayMs: 1200,
         preloadNativeImages: true,
@@ -468,6 +468,7 @@
                 }, { passive: true });
                 document.addEventListener('visibilitychange', () => {
                     previousTick = nowMs();
+                    recordDebug('page-visibility', { visibility: document.visibilityState, page: location.href });
                     previousFrame = null;
                     lastScroll = -Infinity;
                 });
@@ -1696,12 +1697,55 @@
     // Inspect accessible descendants independently, including players behind a loader.
     const embedNodeIds = new WeakMap();
     let nextEmbedNodeId = 0;
+    function shouldSampleEmbed(host, postUrl) {
+        // A newly opened permalink may spend most of its startup in a background tab.
+        if (document.visibilityState === 'hidden') {
+            const id = extractPostIdToken(location.pathname);
+            if (!id || id !== extractPostIdToken(postUrl)) return false;
+        }
+        return snapshotHostViewport(host).intersectsViewport;
+    }
+
+    function describeEmbedWrapper(node) {
+        // Summarize configuration without retaining HTML, query strings or messages.
+        const attributes = node.getAttributeNames?.() || [];
+        const markup = attributes.filter(name => /html|embed/i.test(name));
+        return {
+            configuredFrame: markup.some(name => /<iframe\b/i.test(node.getAttribute(name))),
+            hasEmbedData: markup.some(name => Boolean(node.getAttribute(name))),
+            busy: node.getAttribute('aria-busy') === 'true',
+            shadowContent: node.shadowRoot ? {
+                directChildren: node.shadowRoot.children.length, tags: Object.create(null),
+                alerts: 0, progress: 0, hasText: false, assignedElements: 0
+            } : null
+        };
+    }
+
+    function countShadowContent(node, content) {
+        const tag = node.tagName.toLowerCase();
+        content.tags[tag] = (content.tags[tag] || 0) + 1;
+        const role = node.getAttribute('role');
+        if (role === 'alert') content.alerts++;
+        if (tag === 'progress' || role === 'progressbar' || node.getAttribute('aria-busy') === 'true') content.progress++;
+        if (tag === 'slot') content.assignedElements += node.assignedElements?.().length || 0;
+        if (!content.hasText && !['style', 'script', 'template'].includes(tag)) {
+            for (const child of node.childNodes || []) {
+                if (child.nodeType === 3 && child.nodeValue.trim()) {
+                    content.hasText = true;
+                    break;
+                }
+            }
+        }
+    }
+
     function inspectNativeEmbed(host, blur, owner) {
         if (owner?.reason !== 'revealed-embed-present') return null;
         const surfaces = [];
         let openShadowRoots = 0;
-        function visit(node, depth) {
+        function visit(node, depth, content = null) {
             if (node.matches('.tm-unblur-media-layer, .tm-nsfw-overlay')) return;
+            if (content) countShadowContent(node, content);
+            let shadowContent = null;
             if (node === owner.node || node.matches('video, iframe, embed, object, canvas, shreddit-player, shreddit-embed, shreddit-async-loader, img')) {
                 if (!embedNodeIds.has(node)) embedNodeIds.set(node, ++nextEmbedNodeId);
                 const state = describeNativeOwner({ node, reason: node === owner.node ? owner.reason : 'embed-surface' }, true);
@@ -1709,7 +1753,10 @@
                     ...state, nodeId: embedNodeIds.get(node), shadowDepth: depth,
                     openShadow: Boolean(node.shadowRoot), children: node.childElementCount ?? node.children.length
                 };
-                if (node.matches('video')) {
+                if (node.matches('shreddit-async-loader, shreddit-embed')) {
+                    Object.assign(item, describeEmbedWrapper(node));
+                    shadowContent = item.shadowContent;
+                } else if (node.matches('video')) {
                     item.videoWidth = node.videoWidth ?? null;
                     item.videoHeight = node.videoHeight ?? null;
                     item.poster = node.getAttribute('poster');
@@ -1730,9 +1777,9 @@
             }
             if (node.shadowRoot) {
                 openShadowRoots++;
-                for (const child of node.shadowRoot.children) visit(child, depth + 1);
+                for (const child of node.shadowRoot.children) visit(child, depth + 1, shadowContent);
             }
-            for (const child of node.children) visit(child, depth);
+            for (const child of node.children) visit(child, depth, content);
         }
         visit(host, 0);
         return {
@@ -2886,8 +2933,7 @@
         recordNativeImageState(host, normalizedPostUrl);
         const nativeOwner = findNativeMediaOwner(host, el);
         const initialBlockers = collectFallbackBlockers(host, el, nativeOwner);
-        if (nativeOwner?.reason === 'revealed-embed-present' && document.visibilityState !== 'hidden' &&
-            snapshotHostViewport(host).intersectsViewport) {
+        if (nativeOwner?.reason === 'revealed-embed-present' && shouldSampleEmbed(host, normalizedPostUrl)) {
             recordDebug('native-embed-state', { normalizedPostUrl, ...inspectNativeEmbed(host, el, nativeOwner) }, host);
         }
         const externalImage = nativeOwner?.node.matches('img') && !host.contains(nativeOwner.node);
@@ -3038,6 +3084,7 @@
     function start() {
         recordDebug('script-start', {
             version: SCRIPT_VERSION,
+            visibility: document.visibilityState,
             exportFunction: 'log()',
             copyControl: 'Copy log'
         });
