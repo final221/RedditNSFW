@@ -1,4 +1,21 @@
 # Changelog
+## 1.17.0 - 2027-01-01T15:49:19.020Z
+Previous: 1.16.0
+Previous published commit: 8e5a5634d125
+- Add page structure and blur diagnostics to copied and downloaded reports
+
+Recent history before this release:
+- Start empty RedGIFs recovery on visibility and layout changes while preserving the native playback delay
+- Add private SQLite diagnostic history and bundle modular userscript sources with esbuild
+- Summarize diagnostic reports, compress complete timelines and measure polling and backdrop use
+- Harden media recovery, measure session costs and guard public releases
+- Remove unused artifact build hook and skip message
+- Trim repeated workflow guidance and focus debugging on visible media
+- Align repository guides with recovery behavior, settings and workflow
+- Restore playback inline and replace recovery prompts with bounded silent retries
+- Offer validated playback alternatives and trace background request sharing
+- Trace hidden post startup and inspect embed shadow content
+
 ## 1.16.0 - 2027-01-01T14:48:49.068Z
 Previous: 1.15.0
 Previous published commit: 230788a08a5c

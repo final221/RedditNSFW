@@ -6,6 +6,7 @@
   [slot=post-media-container] { width:300px; height:180px; overflow:hidden; }
   shreddit-blurred-container { display:block; }
   .carousel { width:100px; height:80px; overflow:hidden; }
+  dialog::backdrop { backdrop-filter:blur(6px); }
 </style>
 <body>
 <output id="result">RUNNING</output>
@@ -32,6 +33,38 @@ window.fetch = async url => {
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const check = (condition, message) => { if (!condition) throw Error(message); };
 const result = document.getElementById('result');
+function checkPageState(log) {
+    const snapshot = () => log.snapshots['image-recreation']();
+    const initialSlots = snapshot().pageState.mediaSlots;
+    const main = document.createElement('main');
+    main.style.filter = 'blur(10px)';
+    main.innerHTML = '<article><shreddit-post><div slot="post-media-container"></div></shreddit-post></article>';
+    const dialog = document.createElement('dialog');
+    dialog.textContent = 'PRIVATE_DIALOG';
+    document.body.append(main, dialog);
+    dialog.showModal();
+    history.replaceState(null, '', '?js_challenge=PRIVATE_CHECK&jsc_token=PRIVATE_TOKEN');
+    const { pageState: page, matchingContainers } = snapshot();
+    check(!matchingContainers && page.posts === 1 && page.articles === 1 && page.mediaSlots === initialSlots + 1,
+        'missed feed without wrappers');
+    check(page.dialogs === 1 && page.blur.some(b => b.tag === 'main' && b.filter), 'missing page blur behind modal');
+    check(page.blur.some(b => b.sample === 'modal' && b.backdrop), 'missing modal backdrop');
+    const report = log.format();
+    check(page.challengeParams && !report.includes('PRIVATE_'), 'leaked page data or missed challenge flag');
+    check(dialog.open && main.style.filter === 'blur(10px)', 'page probe changed the DOM');
+    dialog.remove();
+    main.style.cssText = 'position:fixed;inset:0;filter:blur(0px)';
+    const cover = document.createElement('aside');
+    cover.style.cssText = 'position:fixed;inset:0;backdrop-filter:blur(4px)';
+    document.body.append(cover);
+    const covered = snapshot().pageState;
+    check(covered.center === 'aside' && covered.blur.length === 1 && covered.blur[0].backdrop, 'center overlay missed');
+    cover.remove();
+    main.remove();
+    history.replaceState(null, '', '/');
+    const cleared = snapshot().pageState;
+    check(!cleared.posts && !cleared.challengeParams && !cleared.dialogs && !cleared.blur.length, 'stale page evidence');
+}
 window.addEventListener('load', async () => {
     try {
         const card = document.querySelector('#card');
@@ -97,6 +130,7 @@ window.addEventListener('load', async () => {
         second.remove();
         await wait(100);
         check(!layer() && card.style.minHeight === '0px' && !card.style.position, 'original layout was not restored');
+        checkPageState(log);
         // Keep the frame local while measuring the production script's actual mount time.
         const frames = [];
         const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');

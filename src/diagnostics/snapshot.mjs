@@ -1,6 +1,7 @@
 import { CONFIG, SCRIPT_VERSION } from '../config.mjs';
 import { normalizePostHref, resolvePostHref } from '../post.mjs';
 import { nowMs, sharedLog } from './reporter.mjs';
+import { isChallengeParameter } from './format.mjs';
 import { integrityWork, performanceDiagnostics, scanMetrics } from './performance.mjs';
 import { collectBackgroundRequests, imageRolesBySource, resourceTimingDiagnostics } from './resources.mjs';
 import { collectNativeImageDiagnostics } from './pictures.mjs';
@@ -52,6 +53,52 @@ export function sessionCounts() {
     };
 }
 
+// A page can look blurred before Reddit supplies any individual media wrappers.
+// Sample both sides of a possible overlay without retaining text or CSS URLs.
+function collectPageState() {
+    try {
+        const posts = document.querySelectorAll('shreddit-post');
+        const main = document.querySelectorAll('main, [role="main"]')[0];
+        const center = document.elementFromPoint?.(window.innerWidth / 2, window.innerHeight / 2);
+        const dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+        const blur = [];
+        const seen = new Set();
+        const hasBlur = value => /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
+        const blursBackdrop = style => hasBlur(style.backdropFilter || style.webkitBackdropFilter);
+        for (const [sample, start] of [['main', main], ['post', posts[0]], ['center', center]]) {
+            let node = start;
+            while (node && !seen.has(node)) {
+                seen.add(node);
+                const style = getComputedStyle(node);
+                const filter = hasBlur(style.filter);
+                const backdrop = blursBackdrop(style);
+                if (filter || backdrop) blur.push({ sample, tag: node.localName, filter, backdrop });
+                node = node.assignedSlot || node.parentElement || node.getRootNode()?.host;
+            }
+        }
+        for (const modal of document.querySelectorAll('dialog:modal')) {
+            if (blursBackdrop(getComputedStyle(modal, '::backdrop'))) {
+                blur.push({ sample: 'modal', tag: 'dialog::backdrop', filter: false, backdrop: true });
+            }
+        }
+        return {
+            challengeParams: [...new URL(location.href).searchParams.keys()].some(isChallengeParameter),
+            documentStatus: window.performance?.getEntriesByType?.('navigation')[0]?.responseStatus || null,
+            posts: posts.length,
+            articles: document.querySelectorAll('article').length,
+            mediaSlots: document.querySelectorAll('[slot="post-media-container"]').length,
+            allBlurWrappers: document.querySelectorAll('shreddit-blurred-container').length,
+            dialogs: dialogs.length,
+            main: main?.localName || null,
+            center: center?.localName || null,
+            blur
+        };
+    } catch {
+        // Never lose the media snapshot because a page probe failed.
+        return null;
+    }
+}
+
 export function collectPageSnapshot(lastUrl = location.href) {
     resourceTimingDiagnostics.flush();
     const containers = document.querySelectorAll('shreddit-blurred-container[reason="nsfw"]');
@@ -61,6 +108,7 @@ export function collectPageSnapshot(lastUrl = location.href) {
         page: location.href,
         lastUrl,
         readyState: document.readyState,
+        pageState: collectPageState(),
         timingClock: { timeOriginMs: typeof performance === 'undefined' ? null : performance.timeOrigin ?? null, nowMs: Math.round(nowMs()) },
         viewport: { width: window.innerWidth, height: window.innerHeight, scrollY: window.scrollY },
         cachedPosts: mediaCache.size,

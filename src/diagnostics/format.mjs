@@ -1,12 +1,16 @@
 import { extractPostIdToken } from '../card.mjs';
 
+export function isChallengeParameter(key) {
+    return /^(solution|js_challenge|jsc_token|jsc_orig_r)$/i.test(key) || /^cf_chl_/i.test(key);
+}
+
 export function sanitizeLogText(text) {
     return String(text).replace(/https?:\/\/[^\s"'<>\\]+/gi, (raw) => {
         try {
             const url = new URL(raw);
             let changed = false;
             for (const key of [...url.searchParams.keys()]) {
-                if (/^(solution|js_challenge|jsc_token|jsc_orig_r)$/i.test(key) || /^cf_chl_/i.test(key)) {
+                if (isChallengeParameter(key)) {
                     url.searchParams.delete(key);
                     changed = true;
                 }
@@ -224,6 +228,10 @@ export function summarizeHistory(entries, history, start, snapshot) {
     }
     const offset = index => Date.parse(entries[index].timestamp) - start;
     const lines = ['Diagnostic summary', 'Observed counts and first/last offsets in ms. Samples do not prove playback.'];
+    const page = snapshot?.pageState;
+    if (page) lines.push('Page at export | ' + page.posts + ' posts, ' + snapshot.matchingContainers +
+        ' NSFW wrappers, ' + page.dialogs + ' dialog candidates, ' + page.blur.length +
+        ' sampled blur sources, challenge parameters ' + (page.challengeParams ? 'present' : 'absent'));
     const polls = snapshot?.integrityWork;
     if (polls) lines.push('Integrity passes | ' + polls.passes + ' total, ' + polls.active +
         ' with tracked actions, ' + polls.repairs + ' with repairs');

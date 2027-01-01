@@ -35,7 +35,7 @@ server.listen(0, '127.0.0.1', () => {
             console.error('[check-browser]', error?.message || result || 'Fixture did not finish', stderr.slice(-600));
             process.exitCode = 1;
         } else {
-            console.log('[check-browser] Passed startup, clipping, gallery events, card retirement, navigation and native handoff.');
+            console.log('[check-browser] Passed startup, clipping, gallery events, card retirement, navigation, native handoff and page blur diagnostics.');
             console.log('[check-browser] Empty RedGIFs embed visible to local frame request in ' + delay + ' ms of virtual time.');
         }
     });

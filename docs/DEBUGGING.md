@@ -6,6 +6,7 @@ Capture the affected tab **before reloading**. Start with what was visible, then
 
 | Symptom | Start with |
 | --- | --- |
+| The whole feed is blurred or missing | [Page state](#page-state) |
 | Black player or missing animation | [Black embeds and GIFs](#black-embeds-and-gifs) |
 | Images appear after scrolling past | [Image timing](#images-loading-behind-scrolling) |
 | An image appears twice, flickers or changes size | [Picture checks](#picture-and-recovery-checks) and [handoff](#flicker-and-native-handoff) |
@@ -58,6 +59,15 @@ An overlap requires matching session start, performance time origin, script vers
 2. Follow the post's `normalizedPostUrl` from `schedule-fallback` to a native owner, deferral, timer or build attempt. A cleared blur property alone cannot establish that the media appeared.
 3. Match the reported symptom to the post’s viewport position and tab visibility at the time. A successful request, preload or nonzero layout box cannot confirm that the user saw the media.
 4. If a black card has a native owner, check [picture ownership](#picture-and-recovery-checks) or [embed samples](#black-embeds-and-gifs). If reconstruction started, follow the [recovery attempt](#recovery-failures).
+
+## Page state
+
+If the header is readable but the feed or sidebar stays blurred, copy the log **while the problem is visible**. Compare it with a working load of the same address. Avoid sharing address-bar tokens in screenshots.
+
+1. Follow `scan-found-blurs` from startup. Zero through export means the scans found no matching NSFW wrappers. Check `scanTiming.processedContainers` for work between scans. A complete document can still lack a feed.
+2. Read **Page at export** and `pageState` in the snapshot. Compare `posts` (shreddit-post elements), `articles`, `mediaSlots` and `allBlurWrappers` with `matchingContainers`. These counts can overlap. Posts without matching wrappers call for checking the markup. Zero across all counts leaves no evidence of the usual feed structure.
+3. Check `blur` for CSS filters and backdrop filters on the main area, first post, center of the viewport and their ancestors. Shared ancestors appear once. Open modal dialog backdrops are sampled separately. Dialog candidates can be hidden. A clean sample can miss other overlays, closed shadow trees and already blurred images.
+4. `challengeParams` records only the presence of a known challenge key on the current URL. `documentStatus` is the original navigation response status when available, even after same-document navigation. Neither establishes that a challenge is active or that subsequent feed requests succeeded. A null `pageState` means the probe failed.
 
 ## Interpreting hiccups and native blockers
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.57
+// @version      1.58
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.57";
+  var SCRIPT_VERSION = "1.58";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -102,13 +102,16 @@
   }
 
   // src/diagnostics/format.mjs
+  function isChallengeParameter(key) {
+    return /^(solution|js_challenge|jsc_token|jsc_orig_r)$/i.test(key) || /^cf_chl_/i.test(key);
+  }
   function sanitizeLogText(text) {
     return String(text).replace(/https?:\/\/[^\s"'<>\\]+/gi, (raw) => {
       try {
         const url = new URL(raw);
         let changed = false;
         for (const key of [...url.searchParams.keys()]) {
-          if (/^(solution|js_challenge|jsc_token|jsc_orig_r)$/i.test(key) || /^cf_chl_/i.test(key)) {
+          if (isChallengeParameter(key)) {
             url.searchParams.delete(key);
             changed = true;
           }
@@ -325,6 +328,8 @@
     }
     const offset = (index) => Date.parse(entries[index].timestamp) - start2;
     const lines = ["Diagnostic summary", "Observed counts and first/last offsets in ms. Samples do not prove playback."];
+    const page = snapshot?.pageState;
+    if (page) lines.push("Page at export | " + page.posts + " posts, " + snapshot.matchingContainers + " NSFW wrappers, " + page.dialogs + " dialog candidates, " + page.blur.length + " sampled blur sources, challenge parameters " + (page.challengeParams ? "present" : "absent"));
     const polls = snapshot?.integrityWork;
     if (polls) lines.push("Integrity passes | " + polls.passes + " total, " + polls.active + " with tracked actions, " + polls.repairs + " with repairs");
     const usage = snapshot?.backdropUsage;
@@ -2557,6 +2562,48 @@
       ...resourceTimingDiagnostics.counts()
     };
   }
+  function collectPageState() {
+    try {
+      const posts = document.querySelectorAll("shreddit-post");
+      const main = document.querySelectorAll('main, [role="main"]')[0];
+      const center = document.elementFromPoint?.(window.innerWidth / 2, window.innerHeight / 2);
+      const dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+      const blur = [];
+      const seen = /* @__PURE__ */ new Set();
+      const hasBlur = (value) => /(?:^|\s)blur\((?!0(?:px)?\))/.test(value);
+      const blursBackdrop = (style) => hasBlur(style.backdropFilter || style.webkitBackdropFilter);
+      for (const [sample, start2] of [["main", main], ["post", posts[0]], ["center", center]]) {
+        let node = start2;
+        while (node && !seen.has(node)) {
+          seen.add(node);
+          const style = getComputedStyle(node);
+          const filter = hasBlur(style.filter);
+          const backdrop = blursBackdrop(style);
+          if (filter || backdrop) blur.push({ sample, tag: node.localName, filter, backdrop });
+          node = node.assignedSlot || node.parentElement || node.getRootNode()?.host;
+        }
+      }
+      for (const modal of document.querySelectorAll("dialog:modal")) {
+        if (blursBackdrop(getComputedStyle(modal, "::backdrop"))) {
+          blur.push({ sample: "modal", tag: "dialog::backdrop", filter: false, backdrop: true });
+        }
+      }
+      return {
+        challengeParams: [...new URL(location.href).searchParams.keys()].some(isChallengeParameter),
+        documentStatus: window.performance?.getEntriesByType?.("navigation")[0]?.responseStatus || null,
+        posts: posts.length,
+        articles: document.querySelectorAll("article").length,
+        mediaSlots: document.querySelectorAll('[slot="post-media-container"]').length,
+        allBlurWrappers: document.querySelectorAll("shreddit-blurred-container").length,
+        dialogs: dialogs.length,
+        main: main?.localName || null,
+        center: center?.localName || null,
+        blur
+      };
+    } catch {
+      return null;
+    }
+  }
   function collectPageSnapshot(lastUrl2 = location.href) {
     resourceTimingDiagnostics.flush();
     const containers = document.querySelectorAll('shreddit-blurred-container[reason="nsfw"]');
@@ -2566,6 +2613,7 @@
       page: location.href,
       lastUrl: lastUrl2,
       readyState: document.readyState,
+      pageState: collectPageState(),
       timingClock: { timeOriginMs: typeof performance === "undefined" ? null : performance.timeOrigin ?? null, nowMs: Math.round(nowMs()) },
       viewport: { width: window.innerWidth, height: window.innerHeight, scrollY: window.scrollY },
       cachedPosts: mediaCache.size,

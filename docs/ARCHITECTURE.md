@@ -102,6 +102,8 @@ Once both card and empty player are in view, one timer requests confirmation at 
 
 ## Diagnostic controls
 
+At export, [the page snapshot](../src/diagnostics/snapshot.mjs) samples the feed structure, dialog candidates and CSS blur independently of card discovery. It uses the same challenge keys as URL redaction and retains only a presence flag for those keys. [Page state](DEBUGGING.md#page-state) is observational and never triggers recovery.
+
 `getSharedLogReporter()` serves **Copy log** and all download aliases. `recordState()` compares the last serialized decision per live element in a weak map. A change can trigger console or error reporting. Every observation still enters the session history, including identical repeats. Payload sharing and export dictionaries reduce duplication without evicting events.
 
 Native image observations use stable element IDs. Loads and errors record the target immediately. Nearby load bursts share a replaceable follow-up per host, guarded by timer, host, post and source identity. The resource observer retains image request entries without issuing requests or changing browser buffers. Export drains queued observations, joins matching timings and snapshots all current matching cards, with viewport cards first.

@@ -142,6 +142,18 @@ async function run() {
     context.navigator.clipboard = { writeText: async value => { copied = value; } };
     await button.emit('click');
     assert.ok(copied.includes(context.location.href), 'copy takes a fresh snapshot after client-side navigation');
+    context.location.href += '?JSC_TOKEN=PRIVATE_TOKEN&js_challenge=PRIVATE_CHECK&keep=ok';
+    await button.emit('click');
+    assert.ok(copied.includes('Page at export | 0 posts, 0 NSFW wrappers'));
+    assert.ok(copied.includes('"challengeParams": true') && copied.includes('keep=ok'));
+    assert.ok(!copied.includes('PRIVATE_'), 'challenge evidence never includes parameter values');
+    context.location.href = 'https://sh.reddit.com/r/another/';
+    assert.equal(subject.collectPageSnapshot().pageState.challengeParams, false);
+    document.elementFromPoint = () => { throw Error('unavailable'); };
+    const partial = subject.collectPageSnapshot();
+    delete document.elementFromPoint;
+    assert.equal(partial.pageState, null);
+    assert.equal(partial.mediaDiagnostics.totalContainers, 0, 'page probe failure preserves media evidence');
     assert.equal(panel.hidden, true, 'successful retry closes the manual fallback');
     await checkDiagnostics(reporter);
     checkCompactUrls();

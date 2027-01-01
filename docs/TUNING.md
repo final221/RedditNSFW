@@ -40,6 +40,8 @@ The two margins are independent. Changing a loading hint cannot force Reddit to 
 
 All three thresholds are in milliseconds. They control which timing samples produce events. Counters still update. The full in-memory trace, **Copy log** and [download commands](DEBUGGING.md#combined-export) remain available with console output disabled. The summary and compact timeline are automatic. They add no polling, limits or request filters.
 
+[Page state](DEBUGGING.md#page-state) is sampled only when generating a report. It requires no setting and runs even when no media wrappers match.
+
 ## Silent retries
 
 Ordinary reconstruction permits one further attempt for an eligible failure on the same target. The next scan must find the tab visible, the host within reconstruction range, the deadline reached and no competing blocker. The retry requires no click or loading overlay.
