@@ -40,6 +40,9 @@
 - `window.redditImageRecreationExportLog()` also calls the export. The removed standalone Auto Unblur script is no longer part of the maintained debug surface.
 
 ## First debugging pass
+
+When a report leaves several plausible causes and the wrong fix could disrupt working media, improving the diagnostics is an acceptable first release. Explain the missing evidence, which observations distinguish the causes and when to copy the next log. The user can supply a fresh report from the affected tab. Implement independently supported fixes in the meantime, with enough evidence to verify each one in live use. Keep the probes quiet, inexpensive and part of the full session trace.
+
 - Confirm Image Recreation is enabled and disable any old standalone Auto Unblur installation to avoid overlapping behavior.
 - Check whether Reddit still renders a `shreddit-blurred-container`.
 - Reproduce the issue, then click **Copy log** before reloading or changing logic when the problem is live in the browser. Every recorded observation remains in the page session, including repeated decisions. Copies and downloads do not clear the history.
@@ -84,6 +87,20 @@ These checks do not validate live Reddit rendering. Use the [README workflow](..
 - Compare source dimensions with the rendered image box in `fallback-image-state`; a successful load alone does not establish smooth scrolling. Native media may still load separately and later take ownership.
 - `fallback-timer-fired.viewport`, `image-source-selected.viewport`, and `image-preload.viewport` record host connection, viewport intersection, top/bottom, scroll position, and tab visibility. An on-screen start followed by completion above the viewport indicates that the user scrolled past during loading. These are sampled positions, not continuous exposure durations; timer firing follows the configured fallback delay, and successful preload is before insertion.
 
+## Black embeds and GIFs
+
+Copy the log **in the affected tab** while the media area is still black, before reloading or retrying. If possible leave it visible for several seconds first so more than one sample is available. If playback returns, another copy from the same tab includes the transition.
+
+- A `revealed-embed-present` owner reserves native playback. The January 1 report showed two loaded, blurred previews shrinking to zero inside a stable container. No reconstruction or JSON request occurred in that tab. A separate lightbox retry produced a 403 on a different post.
+- Compare `native-embed-state` observations with `mediaDiagnostics.posts[].embed` at export. Each records the viewport, owner ID and detected surfaces, including open shadow roots. Compare the same node ID over time. A changed ID indicates replacement. Check image readiness, blur and visibility, video dimensions, current time, paused state, frame counters and errors. A decoded frame or advancing clock alone cannot prove what was painted.
+- A loader with no detected player may still contain inaccessible content. A loaded iframe does not prove playback. Closed shadow roots and cross-origin frames cannot be inspected. Do not cover a reserved player based on elapsed time alone.
+
+## Picture and recovery checks
+
+- With `hideDecorativeBackgrounds` enabled, inspect `decorativeBackground` and computed `visibility` on image rows. Check portrait margins, gallery navigation and GIF playback without resizing the foreground.
+- Open a sharp picture in the same post's lightbox and return. Look for `samePostLightbox` and owner reasons `same-post-lightbox`, `moved-native-image` or `visible-post-image-copy`. Confirm a usable image suppresses recovery. A hidden or disconnected node still permits the usual deadline. Check the last image's viewport, source and host membership when a retry appears.
+- `fallback-target-changed` compares the old and current post when discarding a reused card's work. `fallback-layer-lost` distinguishes a missing overlay or button from a lost built media layer. Confirm the next decision uses the current post and that a native player still wins.
+
 ## Flicker and native handoff
 - All sampled image phases, timestamps, changed states, and errors remain. `fallback-image-state.connected: false` identifies a removed fallback, so a zero box after native handoff is not automatically a display failure.
 - `fallback-yielded-to-native` includes native ownership, `hostHeightBefore`, `hostHeightAfter`, and `nativeStillResolved`. `native-handoff-layout-lost` flags immediate loss of native usability after removing the fallback layer or its temporary sizing.
@@ -93,7 +110,7 @@ These checks do not validate live Reddit rendering. Use the [README workflow](..
 ## Recovery failures
 `fetch-post-data-failed.request` includes the request URL, response status/URL, redirect flag, content type, Retry-After header, and elapsed time when available. These distinguish an HTTP rejection from a network or JSON parsing failure; a 403 alone does not explain why Reddit rejected the auxiliary recovery request or establish that the primary picture failed. Failed lookups remain retryable. The recovery decision uses the ordinary 1200ms fallback delay; no extra native-image grace is added. `fallback-recovery-control` records the actual label, `nativeImagePending`, current native owner, host viewport and computed visual state, blur-wrapper background/filter state, and each native image's completion, size, candidate decision, source blur, computed blur filters, render path, visibility, and viewport intersection. When available, `lastResolvedNativeImage` records the last usable image's ID/source/age, whether its node remains connected and in the host, whether its source is unchanged, its current readiness/visibility/size, and any matching image-error invalidation. This field appears in timer and recovery-control decisions and is diagnostic only. `fallback-recovery-control-suppressed` records the current owner and the same host, wrapper, and image state when an obsolete control is removed. A small Recover image action means recovery failed while native loading remains unfinished; Try again means no usable native owner was found at that decision. Both allow explicit recovery attempts when they remain present.
 
-`fetch-post-data-failed` records HTTP, network, or JSON errors; these failures are evicted so Try again can fetch afresh. `fetch-post-url-failed` records invalid post URLs, and `unblur-property-failed` records native blur property errors. `image-preload-timeout` records an image that exceeded its preload deadline. `fallback-build-error` records unexpected build exceptions and refreshes recovery state; a usable native owner removes the control instead of leaving a stale retry action. Startup and current snapshots report userscript version 1.49. Loading native players and revealed embed loaders reserve playback again; cross-origin iframe playback still cannot be verified.
+`fetch-post-data-failed` records HTTP, network, or JSON errors; these failures are evicted so Try again can fetch afresh. `fetch-post-url-failed` records invalid post URLs, and `unblur-property-failed` records native blur property errors. `image-preload-timeout` records an image that exceeded its preload deadline. `fallback-build-error` records unexpected build exceptions and refreshes recovery state; a usable native owner removes the control instead of leaving a stale retry action. Startup and current snapshots report userscript version 1.50. Loading native players and revealed embed loaders reserve playback again; cross-origin iframe playback still cannot be verified.
 
 For a second animation showing along a fallback video edge, confirm userscript 1.30 or newer is installed. Its video layer uses an opaque black background and clips overflow to hide underlying Reddit media around the fitted video. This addresses layer bleed-through; it does not diagnose artifacts encoded in the video itself.
 

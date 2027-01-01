@@ -1,4 +1,25 @@
 # Changelog
+## 1.10.0 - 2027-01-01T02:02:36.416Z
+Previous: 1.9.1
+Commit: 32de7a4
+Changes:
+- Hide decorative backdrops and prevent gallery backgrounds from being promoted or mistaken for primary images
+- Preserve native playback while recording visible embed contents, open shadow roots, video progress, frame counts and errors
+- Recognize visible same-post lightbox images and moved copies while preserving the original recovery deadline
+- Discard stale work on reused cards and release missing media layers, loading overlays and retry buttons
+
+Recent history before this release:
+- Remove native image grace and trace detached image state
+- Suppress fallback during native image replacement
+- Fix false recovery controls and improve load diagnostics
+- Restore fast recovery and preload nearby native pictures
+- Wait for unfinished native pictures before automatic recovery
+- Clarify native image identity and compact snapshot rows losslessly
+- Retain observed image request timings beyond browser buffer
+- Preserve complete diagnostic history without logging caps
+- Reduce native diagnostic overhead and compact logs losslessly
+- Defer distant fallback attempts and yield promptly to native images
+
 ## 1.9.1 - 2026-11-12T20:33:47.136Z
 Previous: 1.9.0
 Commit: 28c2d36

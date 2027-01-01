@@ -122,6 +122,14 @@ function checkNativeImagePreloading() {
         assert.equal(image.attrs.loading, 'lazy', kind + ' media is excluded from native preloading');
     }
     host.children = [blur, image]; image.complete = false; image.attrs.loading = 'lazy';
+    const originalClosest = image.closest;
+    image.closest = selector => selector.includes('gallery-carousel') ? host : originalClosest(selector);
+    image.className = 'post-background-image-filter';
+    preloader.visit(blur, host);
+    assert.equal(image.attrs.loading, 'lazy', 'decorative gallery copies must never be promoted');
+    image.complete = true; image.naturalWidth = 750; image.naturalHeight = 950;
+    assert.equal(subject.hasNativeResolvedMedia(host, blur), false, 'a loaded background alone never owns playback');
+    image.closest = originalClosest; image.className = 'media-lightbox-img'; image.complete = false;
     subject.CONFIG.preloadNativeImages = false; preloader.visit(blur, host);
     assert.equal(image.attrs.loading, 'lazy', 'native preloading can be disabled');
     subject.CONFIG.preloadNativeImages = true;

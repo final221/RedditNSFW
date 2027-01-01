@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.49
+// @version      1.50
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -11,10 +11,11 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '1.49';
+    const SCRIPT_VERSION = '1.50';
     const CONFIG = {
         fallbackDelayMs: 1200,
         preloadNativeImages: true,
+        hideDecorativeBackgrounds: true,
         nativeImagePreloadMarginPx: 1000,
         fallbackViewportMarginPx: 1000,
         preferNativeReveal: false,
@@ -32,6 +33,7 @@
     let lastUrl = location.href;
     const mediaCache = new Map();
     const fallbackTimers = new WeakMap();
+    const customTargets = new WeakMap();
     const nativeImageFollowups = new WeakMap();
     const nativeImageObservations = new WeakMap();
     const lastNativeImageResolutions = new WeakMap();
@@ -500,16 +502,20 @@
         posts.sort((a, b) => Number(b.inViewport) - Number(a.inViewport));
         return {
             totalContainers: posts.length,
-            posts: posts.map(({ blur, host, inViewport }) => ({
-                normalizedPostUrl: normalizePostHref(resolvePostHref(blur, host)),
-                inViewport,
-                hasBlurredAttribute: blur.hasAttribute('blurred'),
-                blurredProperty: typeof blur.blurred === 'undefined' ? null : blur.blurred,
-                blockers: collectFallbackBlockers(host, blur),
-                nativeOwner: describeNativeOwner(findNativeMediaOwner(host, blur), true),
-                nativeImages: collectNativeImageDiagnostics(host, true, resourceCache),
-                fallbackVideo: describeNativeOwner({ node: host?.querySelector('.tm-unblur-media-layer video'), reason: 'fallback-video' }, true)
-            }))
+            posts: posts.map(({ blur, host, inViewport }) => {
+                const owner = findNativeMediaOwner(host, blur);
+                return {
+                    normalizedPostUrl: normalizePostHref(resolvePostHref(blur, host)),
+                    inViewport,
+                    hasBlurredAttribute: blur.hasAttribute('blurred'),
+                    blurredProperty: typeof blur.blurred === 'undefined' ? null : blur.blurred,
+                    blockers: collectFallbackBlockers(host, blur, owner),
+                    nativeOwner: describeNativeOwner(owner, true),
+                    embed: inspectNativeEmbed(host, blur, owner),
+                    nativeImages: collectNativeImageDiagnostics(host, true, resourceCache),
+                    fallbackVideo: describeNativeOwner({ node: host?.querySelector('.tm-unblur-media-layer video'), reason: 'fallback-video' }, true)
+                };
+            })
         };
     }
 
@@ -1192,8 +1198,10 @@
         ].filter(Boolean);
 
         for (const scope of scopeCandidates) {
-            const anchors = scope.querySelectorAll?.('a[href*="/comments/"]');
-            if (!anchors?.length) continue;
+            const found = scope.querySelectorAll?.('a[href*="/comments/"]');
+            if (!found?.length) continue;
+            // A reconstructed image links back to the old post even after Reddit reuses the card.
+            const anchors = [...found].filter(anchor => !anchor.closest('.tm-unblur-media-layer'));
 
             if (postIdToken) {
                 for (const anchor of anchors) {
@@ -1204,7 +1212,7 @@
                 }
             }
 
-            if (anchors.length === 1) {
+            if (!postIdToken && anchors.length === 1) {
                 const href = anchors[0].getAttribute('href');
                 return normalizePostHref(href) || href;
             }
@@ -1226,11 +1234,6 @@
         }
     }
 
-    function hostHasCustomLayer(host) {
-        if (!(host instanceof Element)) return false;
-        return Boolean(host.querySelector(':scope > .tm-unblur-media-layer, :scope > .tm-nsfw-overlay'));
-    }
-
     function removeCustomLayer(host) {
         if (!(host instanceof Element)) return;
         host.querySelectorAll(':scope > .tm-unblur-media-layer').forEach(el => el.remove());
@@ -1242,23 +1245,22 @@
         }
         delete host.dataset.tmOverlayBuilt;
         delete host.dataset.tmMediaBuilt;
+        customTargets.delete(host);
     }
 
-    function recoverMissingCustomLayer(host, blurContainer, postHref, img) {
-        if (!(host instanceof Element) || !(blurContainer instanceof Element)) return false;
-        if (host.dataset.tmMediaBuilt !== '1') return false;
-        if (hostHasCustomLayer(host)) return false;
-        if (hasNativeResolvedMedia(host, blurContainer)) return false;
-
-        recordDebug('fallback-layer-lost', {
-            normalizedPostUrl: normalizePostHref(postHref) || postHref || null,
-            currentUrl: location.href
+    function reconcileCustomLayer(host, blur, normalizedPostUrl) {
+        const target = customTargets.get(host);
+        const overlay = host.dataset.tmOverlayBuilt === '1';
+        const media = host.dataset.tmMediaBuilt === '1';
+        if (!target && !overlay && !media) return;
+        const changed = target && (target.blur !== blur || target.url !== normalizedPostUrl);
+        const layer = host.querySelector(overlay ? ':scope > .tm-nsfw-overlay' : ':scope > .tm-unblur-media-layer');
+        if (!changed && layer && (!target || target.layer === layer) && (!overlay || layer.querySelector('button'))) return;
+        recordDebug(changed ? 'fallback-target-changed' : 'fallback-layer-lost', {
+            normalizedPostUrl, previousPostUrl: target?.url ?? null,
+            layer: overlay ? 'overlay' : 'media', currentUrl: location.href
         });
-
-        delete host.dataset.tmMediaBuilt;
-        delete host.dataset.tmOverlayBuilt;
-        scheduleFallbackBuild(blurContainer, img, postHref);
-        return true;
+        removeCustomLayer(host);
     }
 
     function hasNativeRevealControl(host) {
@@ -1323,6 +1325,24 @@
         return isNativeImageCandidate(node, blurContainer) && !getNativeImageBlurFilters(node, null).length;
     }
 
+    // Hide only Reddit's marked backdrop. Keep its box and the native image sources intact.
+    let backdropStyle;
+    function ensureBackdropStyle() {
+        if (!CONFIG.hideDecorativeBackgrounds || backdropStyle?.isConnected) return;
+        backdropStyle = document.createElement('style');
+        const scope = 'shreddit-blurred-container[reason="nsfw"]';
+        const backdrop = 'img.post-background-image-filter';
+        backdropStyle.textContent = [
+            scope + ' ' + backdrop + ' { visibility: hidden !important; }',
+            scope + ' :has(> ' + backdrop + ') { background-color: #000 !important; }'
+        ].join('\n');
+        (document.head || document.documentElement).appendChild(backdropStyle);
+    }
+
+    function isBackdrop(node) {
+        return String(node.className || '').split(/\s+/).includes('post-background-image-filter');
+    }
+
     function nativeImageCandidateState(node, blurContainer) {
         if (!(node instanceof Element)) return { candidate: false, reason: 'not-image-element' };
         if (node.closest('.tm-unblur-media-layer')) return { candidate: false, reason: 'fallback-layer' };
@@ -1333,6 +1353,10 @@
         const alt = (node.getAttribute('alt') || '').trim();
         const role = (node.getAttribute('role') || '').toLowerCase();
 
+        if (isBackdrop(node) || role === 'presentation') {
+            return { candidate: false, reason: 'decorative-or-background-image' };
+        }
+
         if (className.includes('media-lightbox-img')) {
             return sourceBlurred
                 ? { candidate: false, reason: 'blurred-lightbox-source' }
@@ -1341,10 +1365,6 @@
 
         if (node.closest('gallery-carousel, shreddit-gallery-carousel, faceplate-carousel, figure')) {
             if (!sourceBlurred) return { candidate: true, reason: 'gallery-or-figure-image' };
-        }
-
-        if (role === 'presentation' || className.includes('post-background-image-filter')) {
-            return { candidate: false, reason: 'decorative-or-background-image' };
         }
 
         if (alt && !sourceBlurred) return { candidate: true, reason: 'described-image' };
@@ -1505,6 +1525,50 @@
         };
     }
 
+    function samePostLightbox(postUrl) {
+        const postId = extractPostIdToken(postUrl);
+        return Boolean(postId && location.href.endsWith('#lightbox') && extractPostIdToken(location.pathname) === postId);
+    }
+
+    // Only a currently visible foreground image can take ownership outside the feed card.
+    // The URL and previous image identify where to look, never a reason to wait on their own.
+    function findExternalImageOwner(host, blur) {
+        const previous = lastNativeImageResolutions.get(host);
+        if (!previous && !location.href.endsWith('#lightbox')) return null;
+        const postUrl = resolvePostHref(blur, host);
+        if (!postUrl) return null;
+        const lightbox = samePostLightbox(postUrl);
+        const known = previous?.normalizedPostUrl === normalizePostHref(postUrl) ? previous : null;
+        if (!lightbox && !known) return null;
+        const rect = host.getBoundingClientRect();
+        const matches = (image, viewer) => {
+            if (host.contains(image) || !image.isConnected) return false;
+            const src = image.currentSrc || image.getAttribute('src');
+            if (!src || /blur=/i.test(src) || (!viewer && src !== known?.src)) return false;
+            const otherHost = getNativeMediaHost(image);
+            if (otherHost && otherHost !== host) return false;
+            const post = image.closest('shreddit-post, article');
+            const id = post && collectPostIdToken(null, post);
+            if (id && id !== extractPostIdToken(postUrl)) return false;
+            if (!snapshotHostViewport(image).intersectsViewport || !nodeHasUsableNativeMedia(image, blur)) return false;
+            const box = image.getBoundingClientRect();
+            return viewer || (box.right > rect.left && box.left < rect.right && box.bottom > rect.top && box.top < rect.bottom);
+        };
+        if (lightbox) {
+            for (const image of document.querySelectorAll('zoomable-img img, .lightboxed-content img, dialog[open] img.media-lightbox-img')) {
+                if (matches(image, true)) return { node: image, reason: 'same-post-lightbox' };
+            }
+        }
+        if (known && !known.invalidationReason) {
+            if (matches(known.image, false)) return { node: known.image, reason: 'moved-native-image' };
+            const post = host.closest('shreddit-post, article');
+            for (const image of post?.querySelectorAll('img') || []) {
+                if (matches(image, false)) return { node: image, reason: 'visible-post-image-copy' };
+            }
+        }
+        return null;
+    }
+
     function findNativeMediaOwner(host, blurContainer) {
         if (!(host instanceof Element)) return null;
 
@@ -1527,7 +1591,7 @@
             }
         }
 
-        return null;
+        return findExternalImageOwner(host, blurContainer);
     }
 
     function rememberNativeImageResolution(host, blurContainer, image) {
@@ -1562,6 +1626,8 @@
             ageSinceLastUsableMs: Math.max(0, Math.round(now - resolution.seenAtMs)),
             imageConnected,
             imageInHost: imageConnected && (image === host || host.contains(image)),
+            samePostLightbox: samePostLightbox(normalizedPostUrl),
+            viewport: imageConnected ? snapshotHostViewport(image) : null,
             sourceMatches: currentSrc === resolution.src,
             currentSrc,
             complete: image?.complete ?? null,
@@ -1624,6 +1690,55 @@
             state.renderedBox = { width: Math.round(rect.width), height: Math.round(rect.height) };
         }
         return state;
+    }
+
+    // Reservation protects a native stream, but tells us nothing about its progress.
+    // Inspect accessible descendants independently, including players behind a loader.
+    const embedNodeIds = new WeakMap();
+    let nextEmbedNodeId = 0;
+    function inspectNativeEmbed(host, blur, owner) {
+        if (owner?.reason !== 'revealed-embed-present') return null;
+        const surfaces = [];
+        let openShadowRoots = 0;
+        function visit(node, depth) {
+            if (node.matches('.tm-unblur-media-layer, .tm-nsfw-overlay')) return;
+            if (node === owner.node || node.matches('video, iframe, embed, object, canvas, shreddit-player, shreddit-embed, shreddit-async-loader, img')) {
+                if (!embedNodeIds.has(node)) embedNodeIds.set(node, ++nextEmbedNodeId);
+                const state = describeNativeOwner({ node, reason: node === owner.node ? owner.reason : 'embed-surface' }, true);
+                const item = {
+                    ...state, nodeId: embedNodeIds.get(node), shadowDepth: depth,
+                    openShadow: Boolean(node.shadowRoot), children: node.childElementCount ?? node.children.length
+                };
+                if (node.matches('video')) {
+                    item.videoWidth = node.videoWidth ?? null;
+                    item.videoHeight = node.videoHeight ?? null;
+                    item.poster = node.getAttribute('poster');
+                    item.muted = node.muted;
+                    const quality = node.getVideoPlaybackQuality?.();
+                    item.totalVideoFrames = quality?.totalVideoFrames ?? null;
+                    item.droppedVideoFrames = quality?.droppedVideoFrames ?? null;
+                } else if (node.matches('img')) {
+                    const image = observeNativeImageSource(node, state.src);
+                    item.imageId = image.imageId;
+                    item.candidateReason = nativeImageCandidateState(node, blur).reason;
+                    item.usable = nodeHasUsableNativeMedia(node, blur);
+                    item.blurFilters = getNativeImageBlurFilters(node, null);
+                } else if (node.matches('iframe')) {
+                    item.hasSrcdoc = node.hasAttribute('srcdoc');
+                }
+                surfaces.push(item);
+            }
+            if (node.shadowRoot) {
+                openShadowRoots++;
+                for (const child of node.shadowRoot.children) visit(child, depth + 1);
+            }
+            for (const child of node.children) visit(child, depth);
+        }
+        visit(host, 0);
+        return {
+            viewport: snapshotHostViewport(host), openShadowRoots, surfaces,
+            ownerId: embedNodeIds.get(owner.node), visibility: document.visibilityState
+        };
     }
 
     function describeResourceTiming(resource) {
@@ -1744,6 +1859,7 @@
                 }
                 return {
                     src, imageId: observation.imageId, firstSeenMs: observation.firstSeenMs,
+                    ...(isBackdrop(node) ? { decorativeBackground: true, visibility: getComputedStyle(node).visibility } : {}),
                     complete: node.complete ?? null,
                     naturalWidth: node.naturalWidth ?? null, naturalHeight: node.naturalHeight ?? null,
                     loading: node.getAttribute('loading'), decoding: node.getAttribute('decoding'),
@@ -1834,13 +1950,28 @@
     }
 
     function canContinueFallback(host, blurContainer, overlay) {
-        // Async JSON/preloads can finish after native media arrives, navigation,
-        // or Reddit replaces the host. An obsolete attempt must never insert media.
-        if (!host.isConnected || !blurContainer.isConnected ||
-            overlay.parentElement !== host || getOverlayHost(blurContainer) !== host) return false;
-        if (hasNativeResolvedMedia(host, blurContainer) || hasNativeRevealControl(host)) {
+        // A late completion must never clear a newer attempt on the same host.
+        const target = customTargets.get(host);
+        if (target && target.layer !== overlay) return false;
+        if (!host.isConnected || !blurContainer.isConnected || overlay.parentElement !== host ||
+            !overlay.isConnected || getOverlayHost(blurContainer) !== host) return false;
+        if (target) {
+            const currentUrl = normalizePostHref(resolvePostHref(blurContainer, host));
+            if (target.blur !== blurContainer || currentUrl !== target.url) {
+                reconcileCustomLayer(host, blurContainer, currentUrl);
+                return false;
+            }
+        }
+        const owner = findNativeMediaOwner(host, blurContainer);
+        const nativeRevealControl = hasNativeRevealControl(host);
+        if (owner || nativeRevealControl) {
+            recordDebug('fallback-suppressed', {
+                normalizedPostUrl: target?.url ?? null,
+                nativeResolved: Boolean(owner), nativeOwner: describeNativeOwner(owner, true), nativeRevealControl
+            });
             overlay.remove();
             delete host.dataset.tmOverlayBuilt;
+            customTargets.delete(host);
             return false;
         }
         return true;
@@ -2206,7 +2337,7 @@
         });
     }
 
-    async function resolvePlayableVideoSource(media) {
+    async function resolvePlayableVideoSource(media, canContinue) {
         const candidates = Array.isArray(media?.sources) && media.sources.length ? media.sources : [media?.src];
         recordDebug('video-candidates', {
             normalizedPostUrl: media?.debugPostUrl || null,
@@ -2216,6 +2347,7 @@
         for (const candidate of candidates) {
             if (!candidate) continue;
             const preloaded = await preloadVideo(candidate);
+            if (!canContinue()) return null;
             if (preloaded) {
                 recordDebug('video-candidate-selected', {
                     normalizedPostUrl: media?.debugPostUrl || null,
@@ -2252,7 +2384,8 @@
             align-items:center;
             justify-content:center;
             pointer-events:auto;
-            background:transparent;
+            background:#000;
+            overflow:hidden;
         `;
 
         const anchor = document.createElement('a');
@@ -2314,7 +2447,8 @@
             align-items:center;
             justify-content:center;
             pointer-events:auto;
-            background:transparent;
+            background:#000;
+            overflow:hidden;
         `;
 
         const frame = document.createElement('div');
@@ -2569,6 +2703,7 @@
         button.style.font = '600 11px/1.2 sans-serif';
         recordDebug('fallback-recovery-control', {
             normalizedPostUrl, buttonText: button.textContent,
+            samePostLightbox: samePostLightbox(normalizedPostUrl),
             nativeImagePending: Boolean(pending),
             pendingImageSrc: pending ? pending.currentSrc || pending.getAttribute('src') || null : null,
             nativeOwner: null,
@@ -2626,6 +2761,9 @@
             pointer-events:auto;
         `;
 
+        const target = { blur: blurContainer, url: normalizePostHref(postHref), layer: overlay };
+        customTargets.set(host, target);
+        const canContinue = () => canContinueFallback(host, blurContainer, overlay);
         const attemptBuild = async () => {
             const attemptStartedAt = nowMs();
             delete overlay.dataset.tmRecoveryFailed;
@@ -2633,16 +2771,7 @@
             button.textContent = 'Loading...';
 
             try {
-                if (hasNativeResolvedMedia(host, blurContainer) || hasNativeRevealControl(host)) {
-                    recordDebug('fallback-suppressed', {
-                        normalizedPostUrl: normalizePostHref(postHref) || postHref || null,
-                        nativeResolved: hasNativeResolvedMedia(host, blurContainer),
-                        nativeRevealControl: hasNativeRevealControl(host)
-                    });
-                    overlay.remove();
-                    delete host.dataset.tmOverlayBuilt;
-                    return;
-                }
+                if (!canContinue()) return;
 
                 let built = false;
                 let builtMediaType = null;
@@ -2651,7 +2780,7 @@
                     const normalizedPostUrl = normalizePostHref(postHref) || new URL(postHref, location.origin).toString();
                     const fetchStartedAt = nowMs();
                     const post = await fetchPostData(postHref);
-                    if (!canContinueFallback(host, blurContainer, overlay)) return;
+                    if (!canContinue()) return;
                     const media = resolveMediaFromPost(post);
                     const clickHref = normalizedPostUrl;
                     builtMediaType = media?.type || null;
@@ -2665,7 +2794,7 @@
                     if (media?.type === 'gallery') {
                         const firstItem = media.items?.[0];
                         const preloaded = firstItem ? await preloadImage(firstItem.src) : null;
-                        if (!canContinueFallback(host, blurContainer, overlay)) return;
+                        if (!canContinue()) return;
                         recordDebug('gallery-preload', {
                             normalizedPostUrl,
                             firstItem: firstItem?.src || null,
@@ -2680,8 +2809,8 @@
                             naturalWidth: media.width, naturalHeight: media.height
                         });
                         const loaded = await preloadFallbackImage(media, targetLayout,
-                            () => canContinueFallback(host, blurContainer, overlay), normalizedPostUrl, host);
-                        if (!canContinueFallback(host, blurContainer, overlay)) return;
+                            canContinue, normalizedPostUrl, host);
+                        if (!canContinue()) return;
                         if (loaded) {
                             const layout = measureFallbackLayout(host, blurContainer, img, loaded.image);
                             built = createSharpLayer(
@@ -2693,8 +2822,8 @@
                             );
                         }
                     } else if (media?.type === 'video') {
-                        const playableSrc = await resolvePlayableVideoSource({ ...media, debugPostUrl: normalizedPostUrl });
-                        if (!canContinueFallback(host, blurContainer, overlay)) return;
+                        const playableSrc = await resolvePlayableVideoSource({ ...media, debugPostUrl: normalizedPostUrl }, canContinue);
+                        if (!canContinue()) return;
                         if (playableSrc) {
                             const layout = measureFallbackLayout(host, blurContainer, img, null);
                             built = createVideoLayer(host, { ...media, src: playableSrc }, clickHref, layout);
@@ -2707,6 +2836,7 @@
                 }
 
                 if (built) {
+                    target.layer = host.querySelector(':scope > .tm-unblur-media-layer');
                     recordDebug('fallback-build-success', {
                         normalizedPostUrl: normalizePostHref(postHref) || postHref || null,
                         mediaType: builtMediaType,
@@ -2722,7 +2852,8 @@
                     });
                 }
             } catch (err) {
-                recordDebug('fallback-build-error', { error: err?.message || String(err) });
+                recordDebug('fallback-build-error', { normalizedPostUrl: target.url, error: err?.message || String(err) });
+                if (!canContinue()) return;
                 overlay.dataset.tmRecoveryFailed = '1';
                 refreshRecoveryControl(host, blurContainer);
             }
@@ -2750,14 +2881,25 @@
         }
 
         const normalizedPostUrl = normalizePostHref(postHref) || postHref || null;
+        reconcileCustomLayer(host, el, normalizedPostUrl);
         if (host.dataset.tmOverlayBuilt === '1') refreshRecoveryControl(host, el);
         recordNativeImageState(host, normalizedPostUrl);
         const nativeOwner = findNativeMediaOwner(host, el);
         const initialBlockers = collectFallbackBlockers(host, el, nativeOwner);
-        const nativeState = describeNativeOwner(nativeOwner);
+        if (nativeOwner?.reason === 'revealed-embed-present' && document.visibilityState !== 'hidden' &&
+            snapshotHostViewport(host).intersectsViewport) {
+            recordDebug('native-embed-state', { normalizedPostUrl, ...inspectNativeEmbed(host, el, nativeOwner) }, host);
+        }
+        const externalImage = nativeOwner?.node.matches('img') && !host.contains(nativeOwner.node);
+        const nativeState = describeNativeOwner(nativeOwner, externalImage);
+        if (externalImage) {
+            nativeState.imageId = observeNativeImageSource(nativeOwner.node, nativeState.src).imageId;
+            nativeState.viewport = snapshotHostViewport(nativeOwner.node);
+        }
         const changed = recordDebug('schedule-fallback', {
             normalizedPostUrl,
             blockers: initialBlockers,
+            samePostLightbox: samePostLightbox(normalizedPostUrl),
             nativeOwner: nativeState,
             imgFound: Boolean(img)
         }, host);
@@ -2801,6 +2943,8 @@
             recordDebug('fallback-timer-fired', {
                 normalizedPostUrl,
                 blockers: timerBlockers,
+                samePostLightbox: samePostLightbox(normalizedPostUrl),
+                nativeOwner: describeNativeOwner(timerNativeOwner, true),
                 ...(lastResolvedNativeImage ? { lastResolvedNativeImage } : {}),
                 imgFound: Boolean(img),
                 waitMs: Math.round(nowMs() - pending.startedAt),
@@ -2844,10 +2988,6 @@
             blurredProperty: typeof el.blurred === 'undefined' ? null : el.blurred,
             normalizedPostUrl: normalizePostHref(postHref) || postHref || null
         }, el);
-
-        if (recoverMissingCustomLayer(host, el, postHref, img)) {
-            return;
-        }
 
         scheduleFallbackBuild(el, img, postHref);
     }
@@ -2902,6 +3042,7 @@
             copyControl: 'Copy log'
         });
         ensureLogControl();
+        ensureBackdropStyle();
         resourceTimingDiagnostics.start();
         scan(document, 'startup');
         performanceDiagnostics.start();
@@ -2930,6 +3071,7 @@
             viewportFallback.prune();
             nativeImagePreloader.prune();
             ensureLogControl();
+            ensureBackdropStyle();
             scan(document, 'integrity');
         }), INTEGRITY_INTERVAL_MS);
     }

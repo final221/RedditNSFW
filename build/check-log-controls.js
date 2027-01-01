@@ -453,7 +453,11 @@ async function run() {
     checkCompactUrls();
     checkSnapshotImageRows();
     checkNativeLoading(reporter);
+    context.location.href = context.location.origin + context.location.pathname;
     await checkRecoveryControls(reporter);
+    await checkRecoveryTargets(reporter);
+    checkExternalOwnership(reporter);
+    checkEmbedDiagnostics(reporter);
     checkPerformanceDiagnostics(reporter);
     checkResourceTiming(reporter);
     await button.emit('click');
@@ -470,7 +474,7 @@ async function run() {
     assert.equal(expanded.split('test: uncapped-event').length - 1, 5000, 'all exported events retain their timestamps');
     assert.ok(expanded.includes('{"i":0}') && expanded.includes('{"i":4999}'));
     assert.ok(!reporter.format().includes('events discarded'));
-    console.log('[check-log-controls] Passed truthful recovery controls/manual retry, copy/download controls, complete-session retention, shared repeat payloads, lossless report references, coalesced native callbacks, complete observed request timing, compact event details, scan timing, foreground timer/frame gaps, native load handoff/sizing, native-player diagnostics, complete snapshots, and URL redaction checks.');
+    console.log('[check-log-controls] Passed card reuse, missing overlays, lightboxes, moved images, nested player diagnostics, truthful recovery controls/manual retry, copy/download controls, complete-session retention, shared repeat payloads, lossless report references, coalesced native callbacks, complete observed request timing, compact event details, scan timing, foreground timer/frame gaps, native load handoff/sizing, native-player diagnostics, complete snapshots, and URL redaction checks.');
 }
 
 function restoreReferences(report) {
@@ -501,7 +505,7 @@ async function checkRecoveryControls(reporter) {
     host.appendChild(blur); host.appendChild(image);
     let requests = 0;
     context.fetch = async () => { requests++; return { ok: false, status: 403, headers: { get: () => null } }; };
-    subject.buildOverlay(blur, image, '/r/test/comments/recovery-ui/');
+    subject.buildOverlay(blur, image, context.location.href);
     await new Promise(resolve => setImmediate(resolve));
     const overlay = host.querySelector(':scope > .tm-nsfw-overlay');
     assert.ok(overlay, 'failed recovery keeps an actionable control');
@@ -577,6 +581,141 @@ async function checkRecoveryControls(reporter) {
         'the same compact image observation is available to timer and control traces');
     delete context.performance.getEntriesByName;
     delete context.fetch;
+}
+
+function mediaCard() {
+    const host = new Element();
+    host.isConnected = true;
+    host.box = { top: 40, bottom: 654, left: 20, right: 752, width: 732, height: 614 };
+    const blur = new Element('shreddit-blurred-container');
+    blur.attrs.reason = 'nsfw';
+    host.appendChild(blur);
+    return { host, blur };
+}
+
+async function checkRecoveryTargets(reporter) {
+    const { host, blur } = mediaCard();
+    const href = context.location.href;
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const overlay = () => host.querySelector(':scope > .tm-nsfw-overlay');
+    let complete;
+    context.fetch = () => new Promise(resolve => { complete = resolve; });
+    subject.buildOverlay(blur, null, href);
+    assert.ok(overlay());
+    const previousPath = context.location.pathname;
+    context.location.pathname = '/r/test/comments/other/';
+    context.location.href = context.location.origin + context.location.pathname;
+    complete({ ok: true, json: async () => [{ data: { children: [{ data: { url: 'https://i.redd.it/old.jpg' } }] } }] });
+    await flush();
+    assert.equal(overlay(), null, 'old metadata cannot populate a reused card');
+    assert.equal(host.dataset.tmOverlayBuilt, undefined);
+    assert.equal(reporter.entries.at(-1).event, 'fallback-target-changed');
+
+    subject.buildOverlay(blur, null, context.location.href);
+    const stale = overlay();
+    stale.remove();
+    subject.scheduleFallbackBuild(blur, null, context.location.href);
+    assert.equal(host.dataset.tmOverlayBuilt, undefined, 'a lost loading overlay releases recovery');
+    assert.ok(reporter.entries.some(e => e.event === 'fallback-layer-lost' && e.details.includes('overlay')));
+    context.location.pathname = '/r/test/comments/third/';
+    context.location.href = context.location.origin + context.location.pathname;
+    context.fetch = async () => ({ ok: false, status: 403 });
+    subject.buildOverlay(blur, null, context.location.href);
+    await flush();
+    const retry = overlay();
+    assert.equal(retry.querySelector('button').textContent, 'Try again');
+    complete({ ok: false, status: 403 });
+    await flush();
+    assert.equal(overlay(), retry, 'late completion leaves the newer overlay alone');
+    retry.querySelector('button').remove();
+    subject.scheduleFallbackBuild(blur, null, context.location.href);
+    assert.equal(host.dataset.tmOverlayBuilt, undefined, 'a lost retry control releases recovery');
+    assert.equal(overlay(), null, 'the empty overlay shell is removed');
+    context.location.href = href;
+    context.location.pathname = previousPath;
+    delete context.fetch;
+}
+
+function checkExternalOwnership(reporter) {
+    const { host, blur } = mediaCard();
+    const viewer = new Element('div');
+    const image = new Element('img');
+    image.className = 'media-lightbox-img';
+    image.attrs.src = 'https://preview.redd.it/visible.jpg';
+    Object.assign(image, { complete: true, naturalWidth: 750, naturalHeight: 1326, box: host.box });
+    host.appendChild(image);
+    assert.equal(subject.findNativeMediaOwner(host, blur).reason, 'visible-loaded-image');
+    image.remove(); viewer.appendChild(image);
+    assert.equal(subject.findNativeMediaOwner(host, blur).reason, 'moved-native-image');
+    image.style.display = 'none';
+    assert.equal(subject.findNativeMediaOwner(host, blur), null, 'hidden moved image does not buy time');
+    const copy = new Element('img');
+    Object.assign(copy, { complete: true, naturalWidth: 750, naturalHeight: 1326, box: host.box });
+    copy.attrs.src = image.attrs.src;
+    viewer.appendChild(copy);
+    host.closest = selector => selector === 'shreddit-post, article' ? viewer : null;
+    assert.equal(subject.findNativeMediaOwner(host, blur).reason, 'visible-post-image-copy');
+    copy.attrs.src = 'https://i.redd.it/full.jpg';
+    assert.equal(subject.findNativeMediaOwner(host, blur), null, 'unrelated article image is ignored');
+    const original = document.querySelectorAll;
+    const href = context.location.href;
+    document.querySelectorAll = selector => selector.includes('zoomable-img') ? [copy] : [];
+    context.location.href = href + '#lightbox';
+    subject.scheduleFallbackBuild(blur, null, href);
+    const state = JSON.parse(reporter.entries.filter(e => e.event === 'schedule-fallback').at(-1).details);
+    assert.equal(state.nativeOwner.reason, 'same-post-lightbox');
+    assert.ok(state.nativeOwner.imageId && state.samePostLightbox);
+    copy.style.display = 'none';
+    assert.equal(subject.findNativeMediaOwner(host, blur), null, 'URL alone cannot suppress a missing image');
+    context.location.href = href;
+    document.querySelectorAll = original;
+}
+
+function checkEmbedDiagnostics(reporter) {
+    const { host, blur } = mediaCard();
+    const loader = new Element('shreddit-async-loader');
+    loader.box = host.box;
+    loader.revealedSlot = new Element();
+    host.appendChild(loader);
+    const sample = () => {
+        subject.scheduleFallbackBuild(blur, null, context.location.href);
+        return JSON.parse(reporter.entries.filter(e => e.event === 'native-embed-state').at(-1).details);
+    };
+    const empty = sample();
+    assert.equal(empty.surfaces.length, 1, 'record loader even without a player');
+    const video = new Element('video');
+    Object.assign(video, { readyState: 3, currentTime: 1, paused: false, videoWidth: 1080, videoHeight: 720 });
+    loader.attachShadow().appendChild(video);
+    video.parentElement = loader;
+    const nested = sample();
+    assert.equal(nested.ownerId, empty.ownerId);
+    assert.equal(nested.openShadowRoots, 1);
+    assert.equal(nested.surfaces[1].currentTime, 1);
+    video.currentTime = 3;
+    video.getVideoPlaybackQuality = () => ({totalVideoFrames: 84, droppedVideoFrames: 3});
+    video.error = { code: 3, message: 'decode failed' };
+    const frame = new Element('iframe');
+    frame.attrs.src = 'https://example.test/stream?cf_chl_tk=PRIVATE_EMBED';
+    loader.appendChild(frame);
+    const post = subject.collectMediaDiagnostics([blur]).posts[0];
+    assert.equal(post.nativeOwner.reason, 'revealed-embed-present', 'inspection never takes ownership from a player');
+    assert.equal(post.embed.surfaces[1].nodeId, nested.surfaces[1].nodeId);
+    assert.equal(post.embed.surfaces[1].currentTime, 3);
+    assert.equal(post.embed.surfaces[1].error.code, 3);
+    assert.equal(post.embed.surfaces[1].totalVideoFrames, 84);
+    assert.equal(post.embed.surfaces[1].droppedVideoFrames, 3);
+    assert.equal(post.embed.surfaces[2].playbackState, 'not-inspected');
+    assert.equal(sample().surfaces[1].videoWidth, 1080);
+    const count = () => reporter.entries.filter(e => e.event === 'native-embed-state').length;
+    const before = count();
+    document.visibilityState = 'hidden';
+    sample();
+    document.visibilityState = 'visible';
+    host.box = { ...host.box, top: 2000, bottom: 2614 };
+    sample();
+    assert.equal(count(), before, 'hidden and distant embeds get export-time inspection only');
+    assert.ok(subject.collectMediaDiagnostics([blur]).posts[0].embed);
+    assert.equal(host.dataset.tmOverlayBuilt, undefined);
 }
 
 function checkNativeLoading(reporter) {
