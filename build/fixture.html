@@ -41,6 +41,8 @@ window.addEventListener('load', async () => {
         check(!wrapper.hasAttribute('blurred') && document.querySelector('#tm-reddit-nsfw-log-control'), 'startup');
         await wait(2000);
         check(events('session-sample')[0]?.processedContainers === 1, 'missing initial integrity sample');
+        check(events('integrity-actions').length === 0, 'unchanged layer counted as a repair');
+        document.querySelector('#tm-reddit-nsfw-log-control').remove();
         check(layer() && requests.length === 1, 'clipped slide blocked reconstruction');
         const next = layer().querySelectorAll('button')[1];
         const shown = layer().querySelector('img');
@@ -52,6 +54,7 @@ window.addEventListener('load', async () => {
         const rows = events('fallback-image-state');
         const errors = rows.filter(row => row.phase === 'error');
         check(errors.length === 1 && errors[0].index === 2, 'slide errors attributed to old listeners');
+        check(events('integrity-actions').some(row => row.actions.logControl === 1), 'missing log-control repair');
         check(rows.every(row => row.src.includes(['image1','image2','missing'][row.index])), 'stale delayed slide sample');
         wrapper.remove();
         card.appendChild(document.createElement('video'));
@@ -85,6 +88,11 @@ window.addEventListener('load', async () => {
         card.style.minHeight = '0px';
         await wait(3200);
         check(layer() && parseInt(card.style.minHeight) > 0, 'collapsed media area was not sized');
+        check(events('integrity-actions').some(row => row.actions.deadline === 1), 'missed poll-triggered deadline');
+        check(events('fallback-timer-fired').at(-1).scheduledByIntegrity, 'missing deadline attribution');
+        const report = log.format();
+        check(report.includes('Diagnostic summary') && report.includes('replacement image error'), 'missing incident');
+        check(report.includes('Integrity passes') && report.includes('Backdrop URLs'), 'missing cost summary');
         second.remove();
         await wait(100);
         check(!layer() && card.style.minHeight === '0px' && !card.style.position, 'original layout was not restored');

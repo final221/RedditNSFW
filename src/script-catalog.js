@@ -15,7 +15,7 @@ const SCRIPT_CATALOG = {
       strategy: "Preserve native playback, check for a usable picture and recover eligible failures silently. See [media handling](ARCHITECTURE.md#media-handling) and [settings](TUNING.md#image-recreation-script-knobs).",
       hosts: ["https://www.reddit.com/*", "https://sh.reddit.com/*"],
       debug: [
-        "[Copy or download a full session](DEBUGGING.md#combined-export)",
+        "[Read a summary and expand the full session](DEBUGGING.md#combined-export)",
         "[Diagnose a black embed](DEBUGGING.md#black-embeds-and-gifs)",
         "[Check silent retries](DEBUGGING.md#recovery-failures)"
       ],

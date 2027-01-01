@@ -22,11 +22,16 @@ The console commands `log()`, `window.redditNSFWExportLog()` and `window.redditI
 
 **Scope and privacy.** The script keeps all recorded events, repeats and timestamps in memory across same-page navigation. Copying and downloading leave history intact. A reload starts over. Reports include visited pages, posts and media addresses. Known challenge parameters are stripped, but other query values, signatures and fragments can remain. No automatic log upload occurs.
 
+**Diagnostic summary.** Start with the post ID and the signal. Counts refer to observations. For example, `3 at 1505..4505` means three matching observations from +1505 through +4505 ms in recorded order. There may be changes between them. Check for an earlier error, a later native handoff and a different state at export. An offscreen player error is marked separately. The summary flags selected signals and cannot rule out other problems.
+
 **Reading a report.** Check the header, `script-start`, version, settings, document state, scroll position and viewport. The snapshot lists every current matching card, with viewport cards first, and the native image rows collected for each. The event history can include posts that have since left the page.
 
 - Add each signed millisecond offset to the UTC session start to recover event time. Retain the recorded order, including events with identical times.
-- Expand `@detail` references first and then `@url` references using that report's dictionaries. Formatting and shared entries preserve the recorded values. Each snapshot image occupies one complete JSON row.
+- In 1.55 and later, `[+1505ms] #7 #2 #7` represents three observations at one time, in that exact order. Look up each number under **Repeated events**. Single events can appear inline. Match references only in timeline rows. Keep literal numbers inside payloads intact.
+- Expand `@url` tokens after restoring event bodies. Earlier reports may use `@detail` tokens instead of numbered events. Each snapshot image still occupies one complete JSON row.
 - Match tabs by normalized post URL. Element IDs, dictionary tokens and performance clocks are local to each session.
+
+**Offline expansion.** From the repository root, run `node build/expand-log.js "path/to/reddit-nsfw-log.txt"` with Node.js. The [decoder](../build/expand-log.js) reads a file or standard input, expands the dictionaries and writes the readable timeline and snapshots to standard output. It checks the event count and rejects missing event IDs. Keep this output local unless you intend to share the URLs and browsing history it contains.
 
 ## First debugging pass
 
@@ -56,9 +61,13 @@ Compare the page, scroll position and last scan around a gap. A nearby scan can 
 
 Compare `session-sample` events from the first integrity scan and every twentieth scan. Check tab visibility, scroll position, processed card count and scan duration together. `scanTiming.byReason.integrity` retains the last and highest card counts. Compare these with foreground frame gaps before attributing a stall to scanning.
 
+**What did polling do?** Check `integrityWork` in the snapshot. `passes` counts all integrity scans. `active` counts those with a tracked action. `repairs` counts the subset that restored a log control or backdrop style, performed a reveal action or retired a layer. `actions` counts operations, so one pass can contribute several. A pass without a tracked action may still have inspected a player or recorded a diagnostic observation.
+
+Each active pass emits `integrity-actions` with its pass number, visibility, scan cost and action counts. Loading promotions, new deadlines, retry checks and inline attempts are tracked separately from repairs. Follow `fallback-timer-fired.scheduledByIntegrity` to see which deadlines survived. A scheduled deadline can be cancelled, and a retry check can hit shared backoff. An action during a poll cannot prove another observer would have missed it.
+
 `sessionCounts` at export and the periodic samples separate retained events, unique payloads and their character count, cached posts, cooldowns, observed image sources, resource timing entries and active replacements. Counts indicate growth. They cannot establish browser heap usage.
 
-The report header gives `formatMs` through URL compaction, `beforeUrlCompactionChars` after repeated-detail substitution and `reportChars` before the metrics line is inserted. Lengths use JavaScript string units. Clipboard time is separate. Compare two exports in the same session to see whether formatting time grows faster than the report.
+The report header gives `formatMs` through URL compaction, `beforeUrlCompactionChars` after event grouping and `reportChars` before the metrics line is inserted. Lengths use JavaScript string units. Clipboard time is separate. Compare two exports in the same session to see whether formatting time grows faster than the report.
 
 ## Images loading behind scrolling
 
@@ -110,6 +119,8 @@ A January 1 capture showed two loaded, blurred previews shrinking to zero inside
 | `failed` or `retired` | Inspect the cause for timeout, error, changed target, viewport exit or native return. |
 
 **Background requests.** In `backgroundRequests`, compare `backgroundImageIds` with `otherImageIds` for the exact URL. Other elements can share a source even if they never complete. Match IDs to load events for visibility and timing. `requestCount` and `durationsMs` reflect matching browser entries. A zero count means no matching entries. A null count means unavailable timing. Do not infer which element initiated a shared request or add overlapping durations as user wait time.
+
+In `backdropUsage`, `backgroundOnly` means only decorative image IDs have been observed for that exact URL so far. `shared` includes any other observed image role. Each group counts distinct sources, matching image-initiated timings, sources without such timings, reported positive transfer bytes, zero or unknown sizes and maximum duration. A zero size can reflect caching or unavailable timing. These measurements cannot establish which transfers could safely be avoided.
 
 ## Picture and recovery checks
 

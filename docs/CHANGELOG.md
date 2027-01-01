@@ -1,4 +1,26 @@
 # Changelog
+## 1.14.0 - 2027-01-01T13:45:51.052Z
+Previous: 1.13.0
+Previous published commit: f45911b9013e
+
+### Userscript 1.55
+
+- Start copied and downloaded reports with a diagnostic summary. Preserve complete snapshots and every event in order with exact millisecond offsets.
+- Share repeated event bodies and group adjacent references at the same time. Expand the compact timeline or earlier detail dictionaries offline with `node build/expand-log.js <file>`.
+- Record work performed during integrity scans. Summarize backdrop request timing by observed source sharing. Polling frequency and media requests are unchanged.
+
+Recent history before this release:
+- Harden media recovery, measure session costs and guard public releases
+- Remove unused artifact build hook and skip message
+- Trim repeated workflow guidance and focus debugging on visible media
+- Align repository guides with recovery behavior, settings and workflow
+- Restore playback inline and replace recovery prompts with bounded silent retries
+- Offer validated playback alternatives and trace background request sharing
+- Trace hidden post startup and inspect embed shadow content
+- Trace embedded playback and fix decorative layers, lightbox ownership and stale recovery
+- Remove native image grace and trace detached image state
+- Suppress fallback during native image replacement
+
 ## 1.13.0 - 2027-01-01T12:28:00.306Z
 Previous: 1.12.1
 Previous published commit: 453b8a72e904

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { expandLog: restoreReferences } = require('./expand-log');
 
 // Run the real reporting/UI helpers without starting Reddit media observation.
 const source = fs.readFileSync(path.join(__dirname, '../src/userscripts/reddit-image-recreation.user.js'), 'utf8');
@@ -353,13 +354,26 @@ async function checkDiagnostics(reporter) {
 
 async function run() {
     const reporter = subject.sharedLog;
-    const repeated={src:'https://preview.redd.it/repeated.jpg?width=1080&s=SIGNED#fragment',nested:{complete:true,naturalWidth:750},literal:'@detail1'};
+    const oldLog = [
+        'Events retained: 2; retention: complete session', '',
+        'URL dictionary (substitute tokens to recover full URLs):',
+        '@url_1 = https://i.redd.it/example.jpg', '',
+        'Repeated event details (substitute tokens to recover JSON):',
+        '@detail1 = {"src":"@url_1","literal":"@url1"}', '',
+        'Events', '[+2ms] test: old', '@detail1', '', '[+2ms] test: old', '@detail1'
+    ].join('\r\n');
+    assert.equal(restoreReferences(oldLog).split('{"src":"https://i.redd.it/example.jpg","literal":"@url1"}').length, 3);
+    assert.throws(() => restoreReferences(oldLog.replace('retained: 2', 'retained: 3')), /Incomplete/);
+    const repeated={src:'https://preview.redd.it/repeated.jpg?width=1080&s=SIGNED#fragment',nested:{complete:true,naturalWidth:750},literal:'@detail1 #1 @url1'};
     for(let i=0;i<12;i++) subject.recordDebug('repeat-format-test',repeated);
     reporter.entries[0].timestamp = new Date(Date.parse(reporter.startedAt) + 123).toISOString();
     reporter.entries[1].timestamp = new Date(Date.parse(reporter.startedAt) - 10).toISOString();
     reporter.record('@detail_1','reference-like-name',{literal:'preserve this source name'});
     const repeatReport=reporter.format();
-    assert.ok(repeatReport.includes('Repeated event details (substitute tokens to recover JSON):'));
+    assert.ok(repeatReport.includes('Repeated events (ordered references in Events)'));
+    assert.ok(repeatReport.includes('Diagnostic summary'));
+    assert.ok(repeatReport.includes('#1 #1'), 'references at the same millisecond keep their multiplicity');
+    assert.throws(() => restoreReferences(repeatReport.replace('#1 = ', '#9 = ')), /Missing event/);
     const restoredReport=restoreReferences(repeatReport);
     assert.ok(restoredReport.includes('@detail_1: reference-like-name'),'reference-like source/event names remain literal');
     const restoredLines=restoredReport.split('\n');
@@ -379,6 +393,10 @@ async function run() {
         error: 'Post JSON HTTP 503', source: 'https://v.redd.it/test/DASH_720.mp4'
     }, 'compact event JSON preserves every field');
     assert.ok(!eventLines[failureLine + 1].includes('\n'));
+    for (const origin of ['a','b','a','b']) reporter.record(origin, 'same-body', repeated);
+    const replay = restoreReferences(reporter.format()).split('\nEvents\n')[1].split('\n');
+    assert.deepEqual(replay.filter(line => line.endsWith(': same-body')).map(line => line.split('] ')[1]),
+        ['a: same-body','b: same-body','a: same-body','b: same-body']);
     assert.ok(eventLines[failureLine + 1].includes('"error":"Post JSON HTTP 503"'), 'events use compact JSON');
     const version = source.match(/@version\s+(\S+)/)[1];
     assert.ok(formatted.includes('"version": "' + version + '"'));
@@ -475,6 +493,7 @@ async function run() {
     checkEmbedDiagnostics(reporter);
     await checkInlinePlayback(reporter);
     checkDirectGif(reporter);
+    checkIncidentSummary(reporter);
     checkBackdropSharing();
     checkPerformanceDiagnostics(reporter);
     checkResourceTiming(reporter);
@@ -488,7 +507,19 @@ async function run() {
     assert.equal(reporter.entries.length, beforeUncapped + 5000, 'history is preserved beyond the old cap');
     assert.deepEqual(Array.from(reporter.entries.slice(beforeUncapped),entry=>JSON.parse(entry.details).i),
         Array.from({length:5000},(_,i)=>i), 'every payload remains in its original order');
-    const expanded = restoreReferences(reporter.format());
+    const compressed = reporter.format();
+    const expanded = restoreReferences(compressed);
+    assert.ok(compressed.length < expanded.length * 0.8, 'repeated scans substantially shrink the timeline');
+    assert.ok(compressed.indexOf('Diagnostic summary') < compressed.indexOf('\nSnapshots\n'));
+    assert.ok(compressed.includes('HTTP 403') && compressed.includes('direct GIF preview failure'));
+    const expected = reporter.entries.map(entry => {
+        const offset = Date.parse(entry.timestamp) - Date.parse(reporter.startedAt);
+        const stamp = '[' + (offset < 0 ? '' : '+') + offset + 'ms] ';
+        return stamp + entry.source + ': ' + entry.event + (entry.details ? '\n' + entry.details : '');
+    });
+    const actual = expanded.split('\nEvents\n')[1].trimEnd().split('\n\n');
+    assert.equal(actual.length, expected.length);
+    expected.forEach((value, index) => assert.equal(actual[index], value, 'timeline row ' + index));
     assert.match(expanded.slice(0, 1000), /Export metrics: .*formatMs.*reportChars/);
     const counters = subject.collectPageSnapshot().sessionCounts;
     assert.equal(counters.events, reporter.entries.length);
@@ -500,23 +531,6 @@ async function run() {
     console.log('[check-log-controls] Passed automatic inline embed and GIF recovery, backdrop source sharing, card reuse, media retirement, lightboxes, moved images, nested player diagnostics, bounded silent retry and native handoff, copy/download controls, complete-session retention, shared repeat payloads, lossless report references, coalesced native callbacks, complete observed request timing, compact event details, scan timing, foreground timer/frame gaps, native load handoff/sizing, native-player diagnostics, complete snapshots, and URL redaction checks.');
 }
 
-function restoreReferences(report) {
-    const lines=report.split('\n'), dictionaries=new Map(), kept=[];
-    for(let i=0;i<lines.length;i++) {
-        if (/^(URL dictionary|Repeated event details) \(substitute tokens/.test(lines[i])) {
-            while(++i<lines.length && lines[i]) {
-                const split=lines[i].indexOf(' = ');
-                dictionaries.set(lines[i].slice(0,split),lines[i].slice(split+3));
-            }
-        } else kept.push(lines[i]);
-    }
-    let restored=kept.join('\n');
-    for(const kind of ['@detail','@url']) {
-        const tokens=[...dictionaries.keys()].filter(token=>token.startsWith(kind)).sort((a,b)=>b.length-a.length);
-        if(tokens.length) restored=restored.replace(new RegExp(tokens.join('|'),'g'),token=>dictionaries.get(token));
-    }
-    return restored;
-}
 
 async function checkSilentRecovery(reporter) {
     const host = new Element(); host.isConnected = true;
@@ -947,6 +961,31 @@ async function checkInlinePlayback(reporter) {
     clockMs = savedClock;
 }
 
+function checkIncidentSummary(reporter) {
+    const url = 'https://www.reddit.com/comments/probe/';
+    const emit = (event, data) => subject.recordDebug(event, {normalizedPostUrl: url, ...data});
+    const image = { imageId: 46, src: 'https://i.redd.it/example.gif' };
+    const embed = { visibility: 'visible', viewport: {intersectsViewport:true},
+        surfaces:[{tag:'shreddit-embed',nodeId:8,visible:true,configuredFrame:true,children:0,shadowContent:{directChildren:0}}] };
+    emit('native-embed-state', embed);
+    emit('native-image-load', { src:image.src, imageState:{imageId:46,usable:true},
+        imageViewport:{visibility:'visible',intersectsViewport:true} });
+    emit('native-image-preload', { ...image, viewport: {intersectsViewport:false} });
+    emit('native-embed-state', embed);
+    emit('native-image-load', { src:image.src, imageState:{imageId:46,usable:true},
+        imageViewport:{visibility:'visible',intersectsViewport:true} });
+    emit('native-embed-state', { ...embed, visibility:'hidden' });
+    const original = reporter.snapshots['image-recreation'];
+    reporter.snapshots['image-recreation'] = () => ({mediaDiagnostics:{posts:[
+        {normalizedPostUrl:url, inViewport:false, embed:{surfaces:[{tag:'video',error:{code:4}}]}}
+    ]}});
+    const text = reporter.format().split('\nSnapshots\n')[0];
+    reporter.snapshots['image-recreation'] = original;
+    assert.ok(text.includes('probe / configured embed with no child elements (node 8) | 2 at'));
+    assert.ok(text.includes('probe / promoted offscreen, loaded in view | 1 at'), 'earlier identical load preceded promotion');
+    assert.ok(text.includes('probe / video error 4 at export (offscreen)'));
+}
+
 function checkDirectGif(reporter) {
     const { host, blur } = mediaCard();
     const video = new Element('video');
@@ -980,7 +1019,8 @@ function checkBackdropSharing() {
     const { host } = mediaCard();
     const src = 'https://preview.redd.it/backdrop.gif?auto=webp';
     context.performance.getEntriesByName = name => name === src ? [
-        { startTime: 50, duration: 132, responseEnd: 182, initiatorType: 'img' }
+        { startTime: 50, duration: 132, responseEnd: 182, transferSize: 321, initiatorType: 'img' },
+        { startTime: 100, duration: 66, responseEnd: 166, transferSize: 0, initiatorType: 'fetch' }
     ] : [];
     const bg = new Element('img');
     bg.attrs.src = src;
@@ -989,6 +1029,10 @@ function checkBackdropSharing() {
     const read = () => subject.collectPageSnapshot().backgroundRequests.find(r => r.src === src);
     subject.collectNativeImageDiagnostics(host);
     assert.equal(read().otherImageIds.length, 0);
+    const breakdown = () => subject.collectPageSnapshot().backdropUsage;
+    assert.equal(breakdown().backgroundOnly.sources, 1);
+    assert.equal(breakdown().backgroundOnly.imageRequests, 1, 'exclude non-image timings from the image summary');
+    assert.equal(breakdown().backgroundOnly.reportedTransferBytes, 321);
     const foreground = new Element('img');
     foreground.attrs.src = 'https://i.redd.it/backdrop.gif';
     host.appendChild(foreground);
@@ -1002,9 +1046,13 @@ function checkBackdropSharing() {
     assert.equal(read().backgroundImageIds.length, 1);
     assert.notEqual(read().backgroundImageIds[0], read().otherImageIds[0]);
     assert.equal(bg.attrs.src, src);
-    assert.equal(read().requestCount, 1, 'two image nodes share one matching browser entry');
+    assert.equal(read().requestCount, 2, 'all matching timeline entries stay available in the raw rows');
+    assert.equal(breakdown().backgroundOnly.sources, 0, 'later sharing reclassifies the URL');
+    assert.equal(breakdown().shared.sources, 1);
+    assert.equal(breakdown().shared.imageRequests, 1);
     assert.equal(read().durationsMs[0], 132);
     delete context.performance.getEntriesByName;
+    assert.equal(breakdown().shared.untimedSources, 1, 'unavailable timing cannot imply an avoided request');
 }
 
 function checkNativeLoading(reporter) {

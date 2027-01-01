@@ -1,6 +1,6 @@
 # RedditNSFW
 
-Current: **1.13.0**
+Current: **1.14.0**
 
 [Reddit Image Recreation](src/userscripts/reddit-image-recreation.user.js) is a Tampermonkey userscript for `www.reddit.com` and `sh.reddit.com`. It handles images, galleries and video in Reddit’s NSFW media containers.
 
@@ -10,7 +10,7 @@ Current: **1.13.0**
 - `Reddit Image Recreation` -> `src/userscripts/reddit-image-recreation.user.js`: Tries Reddit's native reveal first and recovers missing media inside the post.
 <!-- SCRIPT_SUMMARY_END -->
 
-Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.54`. **Copy log** reports the version running in the tab.
+Install or update the linked `.user.js` file in Tampermonkey, enable it and reload Reddit. Disable any old standalone Auto Unblur installation to avoid overlapping behavior. The [changelog](docs/CHANGELOG.md) tracks repository releases. The userscript has its own `@version`, currently `1.55`. **Copy log** reports the version running in the tab.
 
 ## Recovery behavior
 
@@ -26,7 +26,9 @@ Recovery should be seamless. The script keeps media in the original card, leaves
 2. If copying is blocked, press **Ctrl+C** or **⌘C** in the selected report, or choose **Download log**. The console command `log()` also downloads `reddit-nsfw-log.txt`.
 3. Review the report before sharing. It includes visited pages, post links and media URLs. The script keeps the trace in memory and sends no log automatically.
 
-See [Debugging](docs/DEBUGGING.md#first-debugging-pass) for what to compare across tabs and what a log can establish.
+**Copy log** and **Download log** now put a diagnostic summary before the complete snapshots and event history. Share the whole report when possible. The summary points to observations worth checking, including failures, recoveries and repeated empty embeds. It cannot confirm what appeared on screen.
+
+See [reading and expanding logs](docs/DEBUGGING.md#combined-export) for the compact timeline and offline decoder. The [first debugging pass](docs/DEBUGGING.md#first-debugging-pass) explains how to compare tabs.
 
 ## Repo Layout
 

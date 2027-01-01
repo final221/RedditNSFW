@@ -94,7 +94,9 @@ Native image observations use stable element IDs. Loads and errors record the ta
 
 `measureScan()` counts an outer synchronous batch once. Foreground timer and scroll probes observe page scheduling independently. See [Debugging](DEBUGGING.md#interpreting-hiccups-and-native-blockers) for coverage and [Tuning](TUNING.md#diagnostic-thresholds) for thresholds.
 
-Within one mutation delivery each affected blur wrapper is processed once. Reports sample [long-session costs](DEBUGGING.md#long-sessions) from the existing integrity pass. Export looks up owners without updating the last usable native image, and checks for dictionary collisions against distinct payloads without rebuilding the complete expanded history.
+Within one mutation delivery each affected blur wrapper is processed once. The existing integrity pass records [synchronous actions and costs](DEBUGGING.md#long-sessions). Its counters stop before asynchronous lookups complete. A pending deadline carries its origin to the timer event. Backdrop measurements group observed image resource timings by exact URL at export, so a later foreground observation can reclassify a previously background-only URL.
+
+Export looks up owners without updating the last usable native image. After draining queued observations, `indexHistory()` groups identical source, event and serialized detail values and preserves an ordered index for every observation. The [summary](DEBUGGING.md#combined-export) aggregates signals by post and type. Promotion and load pairs use timeline order. The formatter shares repeated JSON event bodies and groups adjacent references at equal millisecond offsets. The [offline decoder](../build/expand-log.js) restores each occurrence. Neither a missing summary nor a change in grouping removes any underlying events.
 
 ## Repository support layer
 

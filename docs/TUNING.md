@@ -38,7 +38,7 @@ The two margins are independent. Changing a loading hint cannot force Reddit to 
 | `debugTimerLagMs` | `100` | `page-timer-lag` for foreground lateness relative to the integrity interval |
 | `debugConsole` | `false` | Enable console messages prefixed with `[Reddit External Unblur]` |
 
-All three thresholds are in milliseconds. They control which timing samples produce events. Counters still update. The full in-memory trace, **Copy log** and [download commands](DEBUGGING.md#combined-export) remain available with console output disabled.
+All three thresholds are in milliseconds. They control which timing samples produce events. Counters still update. The full in-memory trace, **Copy log** and [download commands](DEBUGGING.md#combined-export) remain available with console output disabled. The summary and compact timeline are automatic. They add no polling, limits or request filters.
 
 ## Silent retries
 
@@ -71,4 +71,4 @@ These values and mechanisms are outside `CONFIG`.
 
 ## Tuning rule
 
-More polling, wider scans or extra requests need evidence of a [visible improvement](DEBUGGING.md#first-debugging-pass). Preserve automatic recovery, stable sizing and working native playback.
+More polling, wider scans or extra requests need evidence of a [visible improvement](DEBUGGING.md#first-debugging-pass). Preserve automatic recovery, stable sizing and working native playback. Compare [integrity work](DEBUGGING.md#long-sessions) with foreground stalls. Review [exact source sharing](DEBUGGING.md#inline-playback-and-background-requests) before considering any backdrop request changes.

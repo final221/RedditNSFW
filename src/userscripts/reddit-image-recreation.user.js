@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.54
+// @version      1.55
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -11,7 +11,7 @@
 (function () {
     'use strict';
 
-    const SCRIPT_VERSION = '1.54';
+    const SCRIPT_VERSION = '1.55';
     const CONFIG = {
         fallbackDelayMs: 1200,
         preloadNativeImages: true,
@@ -136,6 +136,164 @@
         return value;
     }
 
+    function indexHistory(entries) {
+        // Separate maps avoid constructing a large composite key for every observation.
+        const sources = new Map(), groups = [];
+        const order = new Uint32Array(entries.length);
+        for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            if (!sources.has(entry.source)) sources.set(entry.source, new Map());
+            const names = sources.get(entry.source);
+            if (!names.has(entry.event)) names.set(entry.event, new Map());
+            const bodies = names.get(entry.event);
+            if (!bodies.has(entry.details)) {
+                bodies.set(entry.details, groups.length);
+                groups.push({ entry, first: i, last: i, count: 0 });
+            }
+            order[i] = bodies.get(entry.details);
+            const group = groups[order[i]];
+            group.last = i;
+            group.count++;
+        }
+        return { groups, order };
+    }
+
+    function appendTimeline(lines, entries, history, start) {
+        let id = 0;
+        for (const group of history.groups) {
+            const { source, event, details } = group.entry;
+            if (group.count < 2 || !details.startsWith('{') || /[\r\n]/.test(details)) continue;
+            if (!id) lines.push('', 'Repeated events (ordered references in Events)');
+            group.key = '#' + (++id);
+            lines.push(group.key + ' = ' + source + ': ' + event, details);
+        }
+        lines.push('', 'Events');
+        let previousTime = null, stamp;
+        let batch = [];
+        const flush = () => {
+            if (!batch.length) return;
+            lines.push(stamp + ' ' + batch.join(' '));
+            batch.length = 0;
+        };
+        for (let i = 0; i < entries.length; i++) {
+            const { timestamp, source, event, details } = entries[i];
+            if (timestamp !== previousTime) {
+                flush();
+                previousTime = timestamp;
+                const offset = Date.parse(timestamp) - start;
+                stamp = '[' + (offset >= 0 ? '+' : '') + offset + 'ms]';
+            }
+            const key = history.groups[history.order[i]].key;
+            if (key) {
+                batch.push(key);
+            } else {
+                flush();
+                lines.push(stamp + ' ' + source + ': ' + event);
+                if (details) lines.push(details);
+                lines.push('');
+            }
+        }
+        flush();
+    }
+
+    function diagnosticSignal(event, data, promotions) {
+        switch (event) {
+            case 'fetch-post-data-failed':
+                return data.request?.timedOut ? 'metadata timeout' :
+                    data.request?.status ? 'metadata HTTP ' + data.request.status : 'metadata lookup failed';
+            case 'fallback-build-failed':
+                return data.retryDelayMs != null ? 'recovery retry scheduled' : 'recovery attempt failed';
+            case 'fallback-timer-fired':
+                if (data.lastResolvedNativeImage?.imageConnected && data.lastResolvedNativeImage.imageInHost === false)
+                    return 'previous image outside card at deadline';
+                break;
+            case 'fallback-build-success': return 'replacement installed';
+            case 'fallback-build-error': return 'reconstruction exception';
+            case 'metadata-cooldown': return 'post lookup deferred by backoff';
+            case 'fallback-yielded-to-native': return 'returned to native media';
+            case 'native-handoff-layout-lost': return 'layout lost at handoff';
+            case 'native-media-error': return 'native player error';
+            case 'native-image-error': return 'native image error';
+            case 'image-preload-timeout': return 'image preload timeout';
+            case 'fallback-image-state': if (data.phase === 'error') return 'replacement image error'; break;
+            case 'direct-gif-state': if (data.failedPreview) return 'direct GIF preview failure'; break;
+            case 'native-embed-state': {
+                if (data.visibility !== 'visible' || !data.viewport?.intersectsViewport) break;
+                if (!Array.isArray(data.surfaces)) break;
+                const embed = data.surfaces.find(s => s?.tag === 'shreddit-embed' && s.visible &&
+                    s.configuredFrame && !s.children && s.shadowContent?.directChildren === 0);
+                if (embed) return 'configured embed with no child elements (node ' + embed.nodeId + ')';
+                break;
+            }
+            case 'inline-playback': return 'inline ' + data.phase + ' (' + data.reason + ')';
+            case 'native-image-state': {
+                const images = data.nativeImages?.images;
+                if (images?.length && Array.isArray(images) && data.hostBox?.height > 0 &&
+                    images.every(img => img?.complete && /[?&]blur=/i.test(img.src) && img.renderedBox?.height === 0))
+                    return 'only zero-height blurred images in a sized card';
+                break;
+            }
+            case 'native-image-preload':
+                if (data.imageId && data.src && data.normalizedPostUrl) promotions.set(data.imageId, data);
+                break;
+            case 'native-image-load': {
+                if (!data.imageState?.usable || !data.imageViewport?.intersectsViewport || data.imageViewport.visibility !== 'visible') break;
+                const hint = promotions.get(data.imageState.imageId);
+                if (hint?.viewport?.intersectsViewport === false && hint.src === data.src &&
+                    hint.normalizedPostUrl === data.normalizedPostUrl) return 'promoted offscreen, loaded in view';
+                return 'usable image load in viewport';
+            }
+            case 'scan-slow': case 'scroll-frame-gap': case 'page-timer-lag': return event;
+        }
+    }
+
+    function summarizeHistory(entries, history, start, snapshot) {
+        const signals = new Map();
+        const promotions = new Map();
+        // Most labels depend only on an event body. Promotion and load pairs also
+        // depend on ordering, so process those in timeline order even on repeats.
+        for (let i = 0; i < entries.length; i++) {
+            const { entry, count, first, last } = history.groups[history.order[i]];
+            const paired = entry.event === 'native-image-preload' || entry.event === 'native-image-load';
+            if (!paired && i !== first) continue;
+            if (!/^(fetch-post-data-failed|fallback-|native-|metadata-cooldown|direct-gif-state|image-preload-timeout|inline-playback|scan-slow|scroll-frame-gap|page-timer-lag)/.test(entry.event)) continue;
+            let data;
+            try { data = JSON.parse(entry.details); } catch { continue; }
+            if (!data || typeof data !== 'object') continue;
+            const signal = diagnosticSignal(entry.event, data, promotions);
+            if (!signal) continue;
+            const post = signal === 'usable image load in viewport' ? null : extractPostIdToken(data.normalizedPostUrl || data.postPath);
+            const key = (post ? post + ' / ' : '') + signal;
+            if (!signals.has(key)) signals.set(key, { first: i, last: i, count: 0 });
+            const item = signals.get(key);
+            item.last = Math.max(paired ? i : last, item.last);
+            item.count += paired ? 1 : count;
+        }
+        const offset = index => Date.parse(entries[index].timestamp) - start;
+        const lines = ['Diagnostic summary', 'Observed counts and first/last offsets in ms. Samples do not prove playback.'];
+        const polls = snapshot?.integrityWork;
+        if (polls) lines.push('Integrity passes | ' + polls.passes + ' total, ' + polls.active +
+            ' with tracked actions, ' + polls.repairs + ' with repairs');
+        const usage = snapshot?.backdropUsage;
+        if (usage) lines.push('Backdrop URLs | ' + usage.backgroundOnly.sources + ' seen only on backdrops, ' +
+            usage.shared.sources + ' shared with other images. See backdropUsage for timing coverage.');
+        for (const post of snapshot?.mediaDiagnostics?.posts || []) {
+            const id = extractPostIdToken(post.normalizedPostUrl) || 'unknown post';
+            const players = [post.nativeOwner, post.fallbackVideo, ...(post.embed?.surfaces || [])];
+            for (const player of players) {
+                if (player?.tag !== 'video' || !player.error?.code) continue;
+                lines.push('- ' + id + ' / video error ' + player.error.code + ' at export (' +
+                    (post.inViewport ? 'card in view' : 'offscreen') + ')');
+            }
+        }
+        if (!signals.size) lines.push('No highlighted timeline events. Check snapshots for other symptoms.');
+        for (const [label, { count, first, last }] of signals) {
+            const range = first === last ? offset(first) : offset(first) + '..' + offset(last);
+            lines.push('- ' + label + ' | ' + count + ' at ' + range);
+        }
+        return lines;
+    }
+
     function getSharedLogReporter() {
         if (window[REPORTER_KEY]) return window[REPORTER_KEY];
 
@@ -172,9 +330,13 @@
                     this.payloads.set(serialized, serialized);
                     this.uniquePayloadChars += serialized.length;
                 }
-                const timestamp = new Date().toISOString();
+                const now = new Date();
+                if (now.getTime() !== this.lastTime) {
+                    this.lastTime = now.getTime();
+                    this.lastTimestamp = now.toISOString();
+                }
                 this.entries.push({
-                    timestamp,
+                    timestamp: this.lastTimestamp,
                     source,
                     event,
                     details: this.payloads.get(serialized)
@@ -201,6 +363,7 @@
                 // Snapshot collectors may drain observations queued by the browser.
                 // Capture them before counting or formatting the complete history.
                 const snapshotLines = [];
+                let mediaSnapshot;
                 for (const [source, snapshotFn] of Object.entries(this.snapshots)) {
                     let snapshot;
                     try {
@@ -208,7 +371,16 @@
                     } catch (err) {
                         snapshot = { error: err?.message || String(err) };
                     }
+                    if (source === 'image-recreation') mediaSnapshot = snapshot;
                     snapshotLines.push(`## ${source}`, compactSnapshotImageRows(this.stringify(snapshot, true)));
+                }
+                const history = indexHistory(this.entries);
+                const start = Date.parse(this.startedAt);
+                let summary;
+                try {
+                    summary = summarizeHistory(this.entries, history, start, mediaSnapshot);
+                } catch {
+                    summary = ['Diagnostic summary unavailable. See snapshots and complete event timeline.'];
                 }
                 const lines = [
                     'RedditNSFW Combined Debug Log',
@@ -218,52 +390,15 @@
                     `User agent: ${navigator.userAgent}`,
                     `Events retained: ${this.entries.length}; retention: complete session`,
                     `Repeated status observations: ${this.repeatedEntries} (all retained)`,
-                    'Event timestamps: millisecond offsets from Session started; add the offset to recover UTC time.',
+                    'Event timestamps: signed milliseconds from Session started. Read #IDs left to right at each offset.',
+                    '',
+                    ...summary,
                     '',
                     'Snapshots',
                     ...snapshotLines
                 ];
 
-                const payloadCounts = new Map();
-                for (const { details } of this.entries) {
-                    if (details.startsWith('{') && !details.includes('\n')) payloadCounts.set(details, (payloadCounts.get(details) || 0) + 1);
-                }
-                let prefix = '@detail';
-                // Check literal collisions without duplicating the full, expanded trace.
-                const avoidLiteral = value => {
-                    while (value.includes(prefix)) prefix += '_';
-                };
-                for (const line of lines) avoidLiteral(line);
-                for (const payload of this.payloads.keys()) avoidLiteral(payload);
-                for (const { source, event, timestamp } of this.entries) {
-                    avoidLiteral(source);
-                    avoidLiteral(event);
-                    avoidLiteral(timestamp);
-                }
-                const payloadAliases = new Map();
-                let payloadSavings = 0;
-                for (const [payload, count] of payloadCounts) {
-                    const token = prefix + (payloadAliases.size + 1);
-                    const savings = count * (payload.length - token.length) - payload.length - token.length - 4;
-                    if (savings > 0) { payloadAliases.set(payload, token); payloadSavings += savings; }
-                }
-                const payloadHeading = 'Repeated event details (substitute tokens to recover JSON):';
-                if (payloadSavings <= payloadHeading.length + 4) payloadAliases.clear();
-                if (payloadAliases.size) {
-                    lines.push('', payloadHeading,
-                        ...[...payloadAliases].map(([payload, token]) => `${token} = ${payload}`));
-                }
-                lines.push('', 'Events');
-                const sessionTime = Date.parse(this.startedAt);
-                for (const entry of this.entries) {
-                    const offset = Date.parse(entry.timestamp) - sessionTime;
-                    const timestamp = Number.isFinite(offset) ? `${offset >= 0 ? '+' : ''}${offset}ms` : entry.timestamp;
-                    lines.push(`[${timestamp}] ${entry.source}: ${entry.event}`);
-                    if (entry.details) {
-                        lines.push(payloadAliases.get(entry.details) || entry.details);
-                    }
-                    lines.push('');
-                }
+                appendTimeline(lines, this.entries, history, start);
 
                 const expanded = lines.join('\n');
                 const report = compactLogUrls(sanitizeLogText(expanded));
@@ -394,6 +529,7 @@
         if (!logControlHost) logControlHost = createLogControl(sharedLog);
         if (!logControlHost.isConnected) {
             (document.body || document.documentElement).appendChild(logControlHost);
+            noteIntegrity('logControl');
         }
     }
 
@@ -409,12 +545,36 @@
         return typeof performance === 'undefined' ? Date.now() : performance.now();
     }
 
+    // Count work done synchronously by the existing integrity pass. Scheduling
+    // and successful repairs are distinct, and neither proves what the user saw.
+    const integrityWork = { passes: 0, active: 0, repairs: 0, actions: {} };
+    let pollActions = null;
+
+    function noteIntegrity(action) {
+        if (pollActions) pollActions[action] = (pollActions[action] || 0) + 1;
+    }
+
+    function finishIntegrityPass() {
+        const actions = pollActions;
+        pollActions = null;
+        integrityWork.passes++;
+        if (!Object.keys(actions).length) return;
+        integrityWork.active++;
+        if (actions.logControl || actions.backdropStyle || actions.reveal || actions.retireLayer)
+            integrityWork.repairs++;
+        const totals = integrityWork.actions;
+        for (const [action, count] of Object.entries(actions)) totals[action] = (totals[action] || 0) + count;
+        recordDebug('integrity-actions', { ...scanMetrics.last, pass: integrityWork.passes,
+            visibility: document.visibilityState, actions });
+    }
+
     function measureScan(reason, work) {
         // Mutation batches can call scan() many times; measure the outer batch once.
         if (measuringScan) return work();
         const started = nowMs();
         const before = scanMetrics.processedContainers;
         measuringScan = true;
+        if (reason === 'integrity') pollActions = {};
         try {
             return work();
         } finally {
@@ -433,6 +593,7 @@
                 processedContainers: scanMetrics.processedContainers - before
             };
             if (reason === 'integrity') {
+                finishIntegrityPass();
                 const cards = scanMetrics.last.processedContainers;
                 reasonMetrics.lastCards = cards;
                 reasonMetrics.maxCards = Math.max(reasonMetrics.maxCards || 0, cards);
@@ -587,8 +748,9 @@
             pagePerformance: performanceDiagnostics.snapshot(),
             resourceTiming: resourceTimingDiagnostics.snapshot(),
             nativePreloading: nativeImagePreloader.snapshot(),
+            integrityWork: { ...integrityWork, actions: { ...integrityWork.actions } },
             mediaDiagnostics: collectMediaDiagnostics(containers),
-            backgroundRequests: collectBackgroundRequests(),
+            ...collectBackgroundRequests(),
             sessionCounts: sessionCounts()
         };
     }
@@ -1348,7 +1510,7 @@
         const target = customTargets.get(host);
         target?.layer?.remove();
         host.querySelectorAll(':scope > .tm-unblur-media-layer').forEach(el => el.remove());
-        installedHosts.delete(host);
+        if (installedHosts.delete(host)) noteIntegrity('retireLayer');
         restorePosition(host);
         if (host.dataset.tmFallbackMinHeightApplied === '1') {
             if (!target?.appliedHeight || host.style.minHeight === target.appliedHeight) {
@@ -1430,6 +1592,7 @@
             scope + ' :has(> ' + backdrop + ') { background-color: #000 !important; }'
         ].join('\n');
         (document.head || document.documentElement).appendChild(backdropStyle);
+        noteIntegrity('backdropStyle');
     }
 
     function isBackdrop(node) {
@@ -1588,6 +1751,7 @@
                     inspectPicture(image, host, blur).rejection !== 'unfinished') continue;
                 image.setAttribute('loading', 'eager');
                 promotions += 1;
+                noteIntegrity('promoteImage');
                 recordDebug('native-image-preload', {
                     normalizedPostUrl: resolvePostHref(blur, host), ...observeNativeImageSource(image, src),
                     loadingBefore: 'lazy', loadingAfter: 'eager', viewport: snapshotHostViewport(host)
@@ -1993,6 +2157,7 @@
         const state = inlinePlayback.get(host);
         if (!state) return;
         inlinePlayback.delete(host);
+        if (state.layer) noteIntegrity('retireLayer');
         releaseInlineLayer(state);
         logInlinePlayback(state, 'retired', cause);
     }
@@ -2040,6 +2205,7 @@
             media.alt = 'Animated image';
         }
         state.layer = layer;
+        noteIntegrity('inlineAttempt');
         logInlinePlayback(state, 'loading');
         const finish = cause => measureScan('inline-playback', () => {
             if (state.phase !== 'loading' || !checkInlineTarget(host, state)) return;
@@ -2184,16 +2350,29 @@
     const imageRolesBySource = new Map();
     function collectBackgroundRequests() {
         const rows = [];
+        const bucket = () => ({ sources: 0, imageRequests: 0, untimedSources: 0,
+            reportedTransferBytes: 0, unknownOrZeroTransfers: 0, maxDurationMs: null });
+        const backdropUsage = { backgroundOnly: bucket(), shared: bucket() };
         for (const [src, roles] of imageRolesBySource) {
             if (!roles.background.size) continue;
             const timings = resourceTimingDiagnostics.read(src);
+            const group = roles.other.size ? backdropUsage.shared : backdropUsage.backgroundOnly;
+            group.sources++;
+            const requests = timings?.filter(t => t.initiatorType === 'img') || [];
+            if (!requests.length) group.untimedSources++;
+            group.imageRequests += requests.length;
+            for (const t of requests) {
+                if (t.transferSize > 0) group.reportedTransferBytes += t.transferSize;
+                else group.unknownOrZeroTransfers++;
+                if (Number.isFinite(t.durationMs)) group.maxDurationMs = Math.max(group.maxDurationMs ?? 0, t.durationMs);
+            }
             rows.push({
                 src, backgroundImageIds: [...roles.background], otherImageIds: [...roles.other],
                 requestCount: timings?.length ?? null,
                 durationsMs: timings?.map(timing => timing.durationMs) ?? null
             });
         }
-        return rows;
+        return { backgroundRequests: rows, backdropUsage };
     }
 
     function observeNativeImageSource(node, src) {
@@ -3232,6 +3411,7 @@
                 recordRecoveryState(host, target);
                 if (target.phase === 'retry-wait' && nowMs() >= target.retryAt &&
                     initialBlockers.length === 1 && document.visibilityState === 'visible' && viewportFallback.near(host)) {
+                    noteIntegrity('retryCheck');
                     attemptFallback(host, target, el.querySelector('img') || img);
                 }
             }
@@ -3250,7 +3430,9 @@
         // Rescans preserve the first eligible fallback deadline for this target.
         if (previous?.blurContainer === el && previous.normalizedPostUrl === normalizedPostUrl) return;
         clearPendingFallback(host);
-        const pending = { blurContainer: el, normalizedPostUrl, startedAt: nowMs(), timer: null };
+        noteIntegrity('deadline');
+        const pending = { blurContainer: el, normalizedPostUrl, startedAt: nowMs(), timer: null,
+            scheduledByIntegrity: Boolean(pollActions) };
         pending.timer = setTimeout(() => measureScan('fallback-timer', () => {
             if (fallbackTimers.get(host) !== pending) return;
             clearTimeout(pending.timer);
@@ -3276,6 +3458,7 @@
                 imgFound: Boolean(img),
                 waitMs: Math.round(nowMs() - pending.startedAt),
                 intendedWaitMs: CONFIG.fallbackDelayMs,
+                scheduledByIntegrity: pending.scheduledByIntegrity,
                 viewport: snapshotHostViewport(host)
             });
             if (timerBlockers.length) {
@@ -3301,7 +3484,7 @@
         scanMetrics.processedContainers += 1;
 
         const host = getOverlayHost(el);
-        unblurElement(el, host);
+        if (unblurElement(el, host)) noteIntegrity('reveal');
         nativeImagePreloader.visit(el, host);
 
         const img = el.querySelector('img');
