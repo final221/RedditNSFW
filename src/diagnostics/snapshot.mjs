@@ -14,6 +14,7 @@ import { collectFallbackBlockers } from '../recovery/handoff.mjs';
 import { viewportFallback } from '../recovery/viewport.mjs';
 import { getOverlayHost } from '../card.mjs';
 import { DIALOG_SELECTOR, hasBlur } from '../native/page.mjs';
+import { inspectPrompts } from './prompts.mjs';
 
 export function collectMediaDiagnostics(containers) {
     const resourceCache = new Map();
@@ -107,6 +108,7 @@ function collectPageState() {
             dialogs: dialogs.length,
             main: main?.localName || null,
             blurredMain,
+            prompts: blurredMain?.inert && !posts.length ? inspectPrompts() : null,
             center: center?.localName || null,
             blur
         };

@@ -164,6 +164,9 @@ function diagnosticSignal(event, data, promotions) {
                 return 'previous image outside card at deadline';
             break;
         case 'feed-recovery': return 'feed recovery ' + data.phase + (data.status ? ' (HTTP ' + data.status + ')' : '');
+        case 'feed-denial': return 'listing 403 / ' + data.format + ' / ' +
+            (data.sample === 'unavailable' ? 'sample unavailable' : data.hints.join(', ') || 'no recognized wording');
+        case 'feed-prompts': return 'prompt check at ' + data.stage + ' / ' + promptSummary(data);
         case 'feed-media-failed': return 'feed media unavailable';
         case 'fallback-build-success': return 'replacement installed';
         case 'fallback-build-error': return 'reconstruction exception';
@@ -206,6 +209,18 @@ function diagnosticSignal(event, data, promotions) {
     }
 }
 
+function promptSummary(sample) {
+    if (!Array.isArray(sample.candidates)) return 'unavailable';
+    const counts = new Map();
+    for (const item of sample.candidates) {
+        const label = item.block || (item.inert ? 'inert' : item.centerHit == null ? 'untested' :
+            item.centerHit ? 'center hit' : 'center missed');
+        counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return sample.candidates.length + ' candidates in document and ' + sample.openRoots + ' open roots' +
+        [...counts].map(([label, count]) => ', ' + count + ' ' + label).join('');
+}
+
 export function summarizeHistory(entries, history, start, snapshot) {
     const signals = new Map();
     const promotions = new Map();
@@ -231,6 +246,7 @@ export function summarizeHistory(entries, history, start, snapshot) {
     const offset = index => Date.parse(entries[index].timestamp) - start;
     const lines = ['Diagnostic summary', 'Observed counts and first/last offsets in ms. Samples do not prove playback.'];
     const page = snapshot?.pageState;
+    if (page?.prompts) lines.push('Prompt check at export | ' + promptSummary(page.prompts));
     if (page) lines.push('Page at export | ' + page.posts + ' posts, ' + snapshot.matchingContainers +
         ' NSFW wrappers, ' + page.dialogs + ' dialog candidates, ' + page.blur.length +
         ' sampled blur sources, challenge parameters ' + (page.challengeParams ? 'present' : 'absent'));

@@ -40,7 +40,7 @@ The two margins are independent. Changing a loading hint cannot force Reddit to 
 
 All three thresholds are in milliseconds. They control which timing samples produce events. Counters still update. The full in-memory trace, **Copy log** and [download commands](DEBUGGING.md#combined-export) remain available with console output disabled. The summary and compact timeline are automatic. They add no polling, limits or request filters.
 
-[Page state and buffered response counts](DEBUGGING.md#page-state) are sampled only when generating a report. They require no setting and run even when no media wrappers match.
+[Page state and buffered response counts](DEBUGGING.md#page-state) are sampled when generating a report. [Prompt checks](DEBUGGING.md#missing-reddit-prompts) also run at specific recovery stages. They add no interval, request, retry or automatic reload.
 
 ## Silent retries
 

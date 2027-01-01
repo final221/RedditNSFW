@@ -8,7 +8,7 @@ const {
     checkInlinePlayback, checkDirectGif
 } = require('./tests/playback');
 const {
-    checkIncidentSummary, checkBackdropSharing, checkNativeLoading, checkSnapshotImageRows,
+    checkIncidentSummary, checkDenialDiagnostics, checkBackdropSharing, checkNativeLoading, checkSnapshotImageRows,
     checkResourceTiming, checkCompactUrls, checkPerformanceDiagnostics
 } = require('./tests/observations');
 
@@ -167,6 +167,7 @@ async function run() {
     await checkInlinePlayback(reporter);
     checkDirectGif(reporter);
     checkIncidentSummary(reporter);
+    await checkDenialDiagnostics(reporter);
     checkBackdropSharing();
     checkPerformanceDiagnostics(reporter);
     checkResourceTiming(reporter);

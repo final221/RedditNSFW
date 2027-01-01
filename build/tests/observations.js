@@ -2,6 +2,25 @@ const assert = require('node:assert/strict');
 const { subject, Element, document, context, clock, timers, pageListeners, mediaCard } = require('./fixture');
 const { expandLog: restoreReferences } = require('../expand-log');
 
+async function checkDenialDiagnostics(reporter) {
+    const { inspectDenial } = require('../../src/diagnostics/denial.mjs');
+    const response = (body, type = 'application/json') => new Response(body, {
+        status: 403, headers: { 'Content-Type': type, 'X-Message': 'PRIVATE_HEADER' }
+    });
+    const details = await inspectDenial(response('{"reason":"private","message":"PRIVATE_MESSAGE"}'));
+    assert.deepEqual(details, { format:'json', retryAfter:false, sample:'complete', hints:['private-community'] });
+    const prefix = await inspectDenial(response('Log in to continue ' + 'x'.repeat(17000) + ' verify your age', 'text/plain'));
+    assert.equal(prefix.sample, 'prefix');
+    assert.deepEqual(prefix.hints, ['login'], 'do not read unbounded error pages');
+    const unreadable = new ReadableStream({ start(controller) { controller.error(Error('PRIVATE_NETWORK')); } });
+    assert.equal((await inspectDenial(response(unreadable))).sample, 'unavailable');
+    assert.equal((await inspectDenial(response('PRIVATE_DATA', 'application/octet-stream'))).format, 'other');
+    subject.recordDebug('feed-denial', details);
+    const report = restoreReferences(reporter.format());
+    assert.ok(report.includes('listing 403 / json / private-community'));
+    assert.ok(!report.includes('PRIVATE_'), 'never export denial headers or raw body');
+}
+
 function checkIncidentSummary(reporter) {
     const url = 'https://www.reddit.com/comments/probe/';
     const emit = (event, data) => subject.recordDebug(event, {normalizedPostUrl: url, ...data});
@@ -335,4 +354,4 @@ function checkPerformanceDiagnostics(reporter) {
     assert.equal(subject.collectPageSnapshot().pagePerformance.frameSupported, false);
 }
 
-module.exports = { checkIncidentSummary, checkBackdropSharing, checkNativeLoading, checkSnapshotImageRows, checkResourceTiming, checkCompactUrls, checkPerformanceDiagnostics };
+module.exports = { checkIncidentSummary, checkDenialDiagnostics, checkBackdropSharing, checkNativeLoading, checkSnapshotImageRows, checkResourceTiming, checkCompactUrls, checkPerformanceDiagnostics };

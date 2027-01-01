@@ -83,6 +83,16 @@ An `unavailable`, `timeout`, `non-json` or `no-matching-posts` result stops the 
 
 The browser fixture checks a synthetic empty feed with local media, paging, refusal, timeout, dismissal and native return. Only a live report can establish whether Reddit returned a usable listing in the affected session.
 
+### Missing Reddit prompts
+
+From 1.62, compare `feed-prompts` at the first qualifying observation, first listing request and first-page HTTP 403 with `pageState.prompts` at export. The export check runs when a blurred main area is inert and no shreddit-post elements were found. The ordinary `dialogs` count covers only the document. These checks also inspect open shadow roots and exclude the script's own controls and feed.
+
+- A candidate can be a dialog, a component host, a verification frame or a marker. Several candidates can belong to one prompt. Compare `id` within the tab. `depth` counts shadow boundaries, `defined` indicates element registration and `controls` counts controls in the candidate and its immediate open root.
+- Check `block` and `ancestor` for closed dialogs, hidden parents, missing boxes or offscreen placement. `inert`, `ariaHidden` and `pointerEventsNone` are separate clues. A center hit tests one point inside the visible portion of a box. It cannot prove the prompt is usable.
+- Zero candidates leaves closed roots, frame contents, unfamiliar markup and changes between samples unresolved. An unavailable probe is reported separately.
+
+For a listing 403, check `feed-denial` and `feedRecovery.denial`. These record the response format, presence of Retry-After and fixed wording categories from up to 16 KiB of HTML, JSON or plain text. A hint can match incidental text. It cannot establish why the original page was empty. These diagnostics exclude prompt text, form values, raw headers and response bodies.
+
 ## Interpreting hiccups and native blockers
 
 | Signal | Interpretation |

@@ -169,10 +169,56 @@ async function checkRecovery(log) {
     await wait(1600);
     check(!view() && state().phase === 'superseded', 'missed native return');
     main.replaceChildren();
-    reply = () => new Response('denied', { status:403 });
+    const shell = document.createElement('div');
+    shell.hidden = true;
+    const nested = document.createElement('section');
+    shell.attachShadow({ mode:'open' }).append(nested);
+    const shadow = nested.attachShadow({ mode:'open' });
+    shadow.innerHTML = '<div role="dialog" aria-label="PRIVATE_LABEL"><button>PRIVATE_PROMPT</button>' +
+        '<input value="PRIVATE_VALUE"></div>';
+    const modal = shadow.querySelector('[role=dialog]');
+    document.body.append(shell);
+    const prompts = () => log.snapshots['image-recreation']().pageState.prompts;
+    const hidden = prompts();
+    check(hidden?.openRoots === 2 && hidden.candidates.length === 1, 'missed nested prompt or counted script UI');
+    check(hidden.candidates[0].depth === 2 && hidden.candidates[0].block === 'hidden' &&
+        hidden.candidates[0].ancestor && hidden.candidates[0].controls === 2, 'missing ancestor evidence');
+    reply = () => new Response('<title>Blocked by network security</title>PRIVATE_DENIAL', {
+        status:403, headers:{'Content-Type':'text/html', 'Retry-After':'12'}
+    });
     go('/r/demo/new/');
     await wait(5200);
     check(!view() && calls.length === 3 && state().status === 403 && state().phase === 'unavailable', 'denial loop');
+    check(shell.hidden && modal.isConnected && state().denial?.format === 'html' &&
+        state().denial.hints.includes('network-block') && state().denial.retryAfter, 'denial diagnostics');
+    shell.hidden = false;
+    modal.style.cssText = 'position:fixed;inset:30px;background:white';
+    const visible = prompts().candidates[0];
+    check(visible.block === null && visible.id === hidden.candidates[0].id && visible.centerHit !== false,
+        'visible prompt still marked hidden');
+    const cover = document.createElement('div');
+    cover.style.cssText = 'position:fixed;inset:0;z-index:100;background:white';
+    document.body.append(cover);
+    check(prompts().candidates[0].centerHit === false, 'missed an overlay above the prompt');
+    cover.remove();
+    modal.style.transform = 'translateY(200vh)';
+    check(prompts().candidates[0].block === 'offscreen', 'offscreen dialog');
+    shell.remove();
+    const observations = log.entries.filter(entry => entry.event === 'feed-prompts').map(entry => JSON.parse(entry.details));
+    check(observations.some(entry => entry.stage === 'denied' && entry.candidates[0]?.block === 'hidden'),
+        'missing prompt history after removal');
+    check(!prompts().candidates.length && !log.format().includes('PRIVATE_'), 'stale prompt or sensitive content');
+    const closed = document.createElement('dialog');
+    document.body.append(closed);
+    check(prompts().candidates[0].block === 'closed', 'closed native dialog not recognized');
+    closed.remove();
+    const marker = document.createElement('shreddit-nsfw-blocking-modal');
+    marker.attachShadow({mode:'closed'}).innerHTML = '<dialog open>PRIVATE_CLOSED</dialog>';
+    document.body.append(marker);
+    const sample = prompts();
+    check(sample.candidates.length === 1 && sample.candidates[0].kind === 'maturity-component' &&
+        !sample.candidates[0].defined && !sample.candidates[0].openRoot, 'missed opaque component host');
+    marker.remove();
     let finish;
     reply = () => new Promise(resolve => { finish = resolve; });
     go('/r/demo/hot/');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reddit Image Recreation
 // @namespace    https://tampermonkey.net/
-// @version      1.61
+// @version      1.62
 // @match        https://www.reddit.com/*
 // @match        https://sh.reddit.com/*
 // @grant        none
@@ -12,7 +12,7 @@
 "use strict";
 (() => {
   // src/config.mjs
-  var SCRIPT_VERSION = "1.61";
+  var SCRIPT_VERSION = "1.62";
   var CONFIG = {
     fallbackDelayMs: 1200,
     preloadNativeImages: true,
@@ -252,6 +252,10 @@
         break;
       case "feed-recovery":
         return "feed recovery " + data.phase + (data.status ? " (HTTP " + data.status + ")" : "");
+      case "feed-denial":
+        return "listing 403 / " + data.format + " / " + (data.sample === "unavailable" ? "sample unavailable" : data.hints.join(", ") || "no recognized wording");
+      case "feed-prompts":
+        return "prompt check at " + data.stage + " / " + promptSummary(data);
       case "feed-media-failed":
         return "feed media unavailable";
       case "fallback-build-success":
@@ -306,6 +310,15 @@
         return event;
     }
   }
+  function promptSummary(sample) {
+    if (!Array.isArray(sample.candidates)) return "unavailable";
+    const counts = /* @__PURE__ */ new Map();
+    for (const item of sample.candidates) {
+      const label = item.block || (item.inert ? "inert" : item.centerHit == null ? "untested" : item.centerHit ? "center hit" : "center missed");
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return sample.candidates.length + " candidates in document and " + sample.openRoots + " open roots" + [...counts].map(([label, count]) => ", " + count + " " + label).join("");
+  }
   function summarizeHistory(entries, history, start2, snapshot) {
     const signals = /* @__PURE__ */ new Map();
     const promotions = /* @__PURE__ */ new Map();
@@ -333,6 +346,7 @@
     const offset = (index) => Date.parse(entries[index].timestamp) - start2;
     const lines = ["Diagnostic summary", "Observed counts and first/last offsets in ms. Samples do not prove playback."];
     const page = snapshot?.pageState;
+    if (page?.prompts) lines.push("Prompt check at export | " + promptSummary(page.prompts));
     if (page) lines.push("Page at export | " + page.posts + " posts, " + snapshot.matchingContainers + " NSFW wrappers, " + page.dialogs + " dialog candidates, " + page.blur.length + " sampled blur sources, challenge parameters " + (page.challengeParams ? "present" : "absent"));
     if (page?.posts === 0 && page.articles === 0 && page.mediaSlots === 0 && page.allBlurWrappers === 0 && page.blur.some((item) => item.sample === "main" && item.tag === page.main && item.filter)) {
       const main = page.blurredMain;
@@ -2575,6 +2589,102 @@
     return { reason: "eligible", main };
   }
 
+  // src/diagnostics/prompts.mjs
+  var promptIds = /* @__PURE__ */ new WeakMap();
+  var nextId = 1;
+  function promptKind(node) {
+    if (node.localName === "dialog") return "dialog";
+    if (node.matches(DIALOG_SELECTOR)) return "aria-dialog";
+    const name = node.localName;
+    if (/^(shreddit|faceplate|reddit)-/.test(name)) {
+      if (/nsfw|mature|adult|age-(gate|check|verif)/.test(name)) return "maturity-component";
+      if (/login|log-in|sign-in|auth-modal/.test(name)) return "login-component";
+      if (/dialog|modal|interstitial|content-gate|blocking-prompt/.test(name)) return "prompt-component";
+    }
+    if (node.matches('iframe[src*="captcha" i], iframe[src*="challenge" i]')) return "verification-frame";
+    if (node.matches('[data-testid*="modal" i], [data-testid*="dialog" i], [data-testid*="content-gate" i], [id*="content-gate" i], [id*="nsfw-modal" i], [slot*="dialog" i]'))
+      return "prompt-marker";
+    return null;
+  }
+  function parentOf(node) {
+    return node.assignedSlot || node.parentElement || (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null);
+  }
+  function centerHit(node, x, y) {
+    let known = true;
+    for (let target = node; target; ) {
+      const root = target.getRootNode();
+      if (root.elementFromPoint) {
+        let hit = root.elementFromPoint(x, y);
+        while (hit && hit !== target) hit = parentOf(hit);
+        if (!hit) return false;
+      } else known = false;
+      target = root instanceof ShadowRoot ? root.host : null;
+    }
+    return known ? true : null;
+  }
+  function describePrompt(node, kind, depth) {
+    const controls = 'button, [role="button"], a[href], input:not([type="hidden"]), select';
+    const rect = node.getBoundingClientRect();
+    if (!promptIds.has(node)) promptIds.set(node, nextId++);
+    const result = {
+      id: promptIds.get(node),
+      kind,
+      depth,
+      defined: node.matches(":defined"),
+      openRoot: !!node.shadowRoot,
+      controls: node.querySelectorAll(controls).length + (node.shadowRoot?.querySelectorAll(controls).length || 0),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      block: null,
+      ancestor: false,
+      inert: false,
+      ariaHidden: false,
+      pointerEventsNone: getComputedStyle(node).pointerEvents === "none"
+    };
+    for (let part = node; part; part = parentOf(part)) {
+      result.inert ||= part.hasAttribute("inert");
+      result.ariaHidden ||= part.getAttribute("aria-hidden") === "true";
+      if (result.block) continue;
+      const style = getComputedStyle(part);
+      if (part.matches("dialog:not([open])")) result.block = "closed";
+      else if (part.hasAttribute("hidden") && style.display === "none") result.block = "hidden";
+      else if (style.display === "none") result.block = "display-none";
+      else if (style.contentVisibility === "hidden") result.block = "content-hidden";
+      else if (Number(style.opacity) === 0) result.block = "transparent";
+      if (result.block) result.ancestor = part !== node;
+    }
+    if (result.block) return result;
+    if (getComputedStyle(node).visibility !== "visible") result.block = "visibility";
+    else if (!rect.width || !rect.height) result.block = "no-box";
+    else if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth)
+      result.block = "offscreen";
+    else {
+      const x = (Math.max(0, rect.left) + Math.min(window.innerWidth, rect.right)) / 2;
+      const y = (Math.max(0, rect.top) + Math.min(window.innerHeight, rect.bottom)) / 2;
+      result.centerHit = centerHit(node, x, y);
+    }
+    return result;
+  }
+  function inspectPrompts() {
+    try {
+      const roots = [{ root: document, depth: 0 }];
+      const candidates = [];
+      let frames = 0;
+      for (const { root, depth } of roots) {
+        for (const node of root.querySelectorAll("*")) {
+          if (node.id === "tm-reddit-nsfw-log-control" || node.id === "tm-recovered-feed") continue;
+          if (node.localName === "iframe") frames++;
+          if (node.shadowRoot instanceof ShadowRoot) roots.push({ root: node.shadowRoot, depth: depth + 1 });
+          const kind = promptKind(node);
+          if (kind) candidates.push(describePrompt(node, kind, depth));
+        }
+      }
+      return { openRoots: roots.length - 1, frames, candidates };
+    } catch {
+      return { unavailable: true };
+    }
+  }
+
   // src/diagnostics/snapshot.mjs
   function collectMediaDiagnostics(containers) {
     const resourceCache = /* @__PURE__ */ new Map();
@@ -2666,6 +2776,7 @@
         dialogs: dialogs.length,
         main: main?.localName || null,
         blurredMain,
+        prompts: blurredMain?.inert && !posts.length ? inspectPrompts() : null,
         center: center?.localName || null,
         blur
       };
@@ -3672,6 +3783,48 @@
     };
   }
 
+  // src/diagnostics/denial.mjs
+  var patterns = {
+    "network-block": /blocked by network security|network has been blocked|blocked your request/i,
+    "login": /log ?in to (?:continue|proceed)|log ?in to your reddit account|sign ?in required|login_required/i,
+    "age-check": /confirm your age|verify your age|age verification|over 18|mature content/i,
+    "verification": /captcha|verify (?:that )?you(?:'re| are) human|js_challenge/i,
+    "private-community": /private community|private subreddit|"reason"\s*:\s*"private"/i,
+    "rate-limit": /too many requests|rate limit exceeded/i
+  };
+  async function inspectDenial(response) {
+    const result = { format: "other", retryAfter: false, sample: "unavailable", hints: [] };
+    let reader;
+    try {
+      const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+      if (mime === "application/json") result.format = "json";
+      if (mime === "text/html") result.format = "html";
+      if (mime === "text/plain") result.format = "text";
+      result.retryAfter = response.headers.has("retry-after");
+      if (result.format === "other" || !response.body) return result;
+      reader = response.body.getReader();
+      const bytes = new Uint8Array(16384);
+      let size = 0;
+      while (size < bytes.length) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const part = value.subarray(0, bytes.length - size);
+        bytes.set(part, size);
+        size += part.length;
+      }
+      result.sample = size === bytes.length ? "prefix" : size ? "complete" : "empty";
+      const text = new TextDecoder().decode(bytes.subarray(0, size));
+      for (const [label, pattern] of Object.entries(patterns)) {
+        if (pattern.test(text)) result.hints.push(label);
+      }
+    } catch {
+    } finally {
+      reader?.cancel().catch(() => {
+      });
+    }
+    return result;
+  }
+
   // src/recovery/feed.mjs
   var current;
   var lastCheck;
@@ -3696,6 +3849,7 @@
   function feedSnapshot() {
     const status = feedStatus() || { phase: "idle" };
     status.lastCheck = lastCheck;
+    if (current?.denial) status.denial = current.denial;
     if (status.phase === "idle" || status.phase === "waiting") {
       status.atExport = eligibility(0).reason;
     }
@@ -3705,6 +3859,9 @@
   function report(state, phase) {
     state.phase = phase;
     recordDebug("feed-recovery", feedStatus());
+  }
+  function samplePrompts(stage) {
+    recordDebug("feed-prompts", { stage, ...inspectPrompts() });
   }
   function retire(state, reason) {
     clearTimeout(state.confirmation);
@@ -3739,6 +3896,7 @@
     state.status = null;
     report(state, "request");
     try {
+      if (!state.pages) samplePrompts("request");
       const response = await fetch(url.href, {
         mode: "same-origin",
         credentials: "same-origin",
@@ -3748,6 +3906,16 @@
       });
       if (state !== current || !state.main) return;
       state.status = response.status;
+      if (response.status === 403 && !state.pages) {
+        report(state, "unavailable");
+        if (location.href === state.href) samplePrompts("denied");
+        const denial = await inspectDenial(response);
+        if (state === current && state.main && location.href === state.href) {
+          state.denial = denial;
+          recordDebug("feed-denial", denial);
+        }
+        return;
+      }
       if (!response.ok || response.redirected) throw Error("listing unavailable");
       if (!/^application\/json\s*(;|$)/i.test(response.headers.get("content-type"))) {
         report(state, "non-json");
@@ -3834,6 +4002,7 @@
       };
       report(current, "waiting");
       scheduleConfirmation(current);
+      samplePrompts("waiting");
     } else if (nowMs() - current.since >= CONFIG.fallbackDelayMs) {
       clearTimeout(current.confirmation);
       noteIntegrity("feedRequest");

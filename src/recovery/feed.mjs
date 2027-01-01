@@ -3,6 +3,8 @@ import { nowMs, recordDebug } from '../diagnostics/reporter.mjs';
 import { measureScan, noteIntegrity } from '../diagnostics/performance.mjs';
 import { inspectFeedMain } from '../native/page.mjs';
 import { createFeedView } from '../render/feed.mjs';
+import { inspectPrompts } from '../diagnostics/prompts.mjs';
+import { inspectDenial } from '../diagnostics/denial.mjs';
 
 let current;
 let lastCheck;
@@ -30,6 +32,7 @@ function feedStatus() {
 export function feedSnapshot() {
     const status = feedStatus() || { phase: 'idle' };
     status.lastCheck = lastCheck;
+    if (current?.denial) status.denial = current.denial;
     if (status.phase === 'idle' || status.phase === 'waiting') {
         status.atExport = eligibility(0).reason;
     }
@@ -40,6 +43,10 @@ export function feedSnapshot() {
 function report(state, phase) {
     state.phase = phase;
     recordDebug('feed-recovery', feedStatus());
+}
+
+function samplePrompts(stage) {
+    recordDebug('feed-prompts', { stage, ...inspectPrompts() });
 }
 
 function retire(state, reason) {
@@ -82,12 +89,23 @@ async function loadPage(state) {
     state.status = null;
     report(state, 'request');
     try {
+        if (!state.pages) samplePrompts('request');
         const response = await fetch(url.href, {
             mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
             referrerPolicy: 'no-referrer', signal: controller.signal
         });
         if (state !== current || !state.main) return;
         state.status = response.status;
+        if (response.status === 403 && !state.pages) {
+            report(state, 'unavailable');
+            if (location.href === state.href) samplePrompts('denied');
+            const denial = await inspectDenial(response);
+            if (state === current && state.main && location.href === state.href) {
+                state.denial = denial;
+                recordDebug('feed-denial', denial);
+            }
+            return;
+        }
         if (!response.ok || response.redirected) throw Error('listing unavailable');
         if (!/^application\/json\s*(;|$)/i.test(response.headers.get('content-type'))) {
             report(state, 'non-json');
@@ -171,6 +189,7 @@ export function checkFeed(matches = 0, trigger = 'scan') {
             ids: new Set(), cursors: new Set(), status: null };
         report(current, 'waiting');
         scheduleConfirmation(current);
+        samplePrompts('waiting');
     } else if (nowMs() - current.since >= CONFIG.fallbackDelayMs) {
         clearTimeout(current.confirmation);
         noteIntegrity('feedRequest');
